@@ -1,16 +1,78 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { AdminLoginPage } from './components/AdminLoginPage.tsx';
 import { AuctionFloor } from './components/AuctionFloor.tsx';
 import { AuctionPoolView } from './components/AuctionPoolView.tsx';
+import { BroadcastStage } from './components/BroadcastStage.tsx';
 import { DeskModal, type DeskMode } from './components/DeskModal.tsx';
+import { ExcelImportModal } from './components/ExcelImportModal.tsx';
+import { PlayerEditorModal } from './components/PlayerEditorModal.tsx';
 import { RegistryView } from './components/RegistryView.tsx';
 import { SquadsDashboard } from './components/SquadsDashboard.tsx';
+import { TeamEditorModal } from './components/TeamEditorModal.tsx';
 import { useAuctionSocket } from './hooks/useAuctionSocket.ts';
 import { VPL_CREST_IMAGE } from './lib/auctionMath.ts';
-import { VPL_TEAM_MAP, VPL_TEAMS } from './shared/vplData.ts';
+import {
+  authFetch,
+  setAuthToken,
+  setOnUnauthorizedHandler,
+} from './lib/authSession.ts';
+import { buildTeamMap, getPlayersList, getTeamsList } from './shared/stateHelpers.ts';
+import type { VplPlayer, VplTeam } from './shared/types.ts';
 
-type ActiveTab = 'auction' | 'squads' | 'pool' | 'registry';
+type ActiveTab = 'auction' | 'squads' | 'pool' | 'registry' | 'broadcast';
 
 export default function App() {
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [authMode, setAuthMode] = useState<'login' | 'setup'>('login');
+  const [authToken, setAuthTokenState] = useState<string | null>(null);
+  const [adminUsername, setAdminUsername] = useState<string>('admin');
+
+  const refreshAuthStatus = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/auth/status');
+      if (resp.ok) {
+        const data = (await resp.json()) as { mode?: 'login' | 'setup' };
+        if (data.mode === 'setup' || data.mode === 'login') {
+          setAuthMode(data.mode);
+        }
+      }
+    } catch {
+      // Keep default mode
+    } finally {
+      setCheckingAuth(false);
+    }
+  }, []);
+
+  const clearSession = useCallback(() => {
+    setAuthToken(null);
+    setAuthTokenState(null);
+    setDeskModalOpen(false);
+    setAuthMode('login');
+  }, []);
+
+  useEffect(() => {
+    setOnUnauthorizedHandler(clearSession);
+    refreshAuthStatus();
+    return () => setOnUnauthorizedHandler(null);
+  }, [clearSession, refreshAuthStatus]);
+
+  function handleAuthenticated(token: string, username: string) {
+    setAuthToken(token);
+    setAuthTokenState(token);
+    setAdminUsername(username);
+    setAuthMode('login');
+  }
+
+  async function handleLogout() {
+    try {
+      await authFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Clear local session regardless
+    }
+    clearSession();
+    refreshAuthStatus();
+  }
+
   const {
     state,
     connectionStatus,
@@ -18,18 +80,100 @@ export default function App() {
     errorMessage,
     clearError,
     sendMessage,
-  } = useAuctionSocket();
+  } = useAuctionSocket(authToken, clearSession);
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('auction');
+  const isStandaloneScreen =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('screen') === '1';
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>(
+    isStandaloneScreen ? 'broadcast' : 'auction'
+  );
   const [deskMode, setDeskMode] = useState<DeskMode>({ kind: 'auctioneer' });
   const [deskModalOpen, setDeskModalOpen] = useState(false);
-  const [inspectedTeamId, setInspectedTeamId] = useState<string>(VPL_TEAMS[0].id);
+  const [inspectedTeamId, setInspectedTeamId] = useState<string>('t01');
   const [crestFailed, setCrestFailed] = useState(false);
+
+  // Admin Modals State
+  const [playerModalOpen, setPlayerModalOpen] = useState(false);
+  const [editingPlayer, setEditingPlayer] = useState<VplPlayer | null>(null);
+  const [playerDefaultTeamId, setPlayerDefaultTeamId] = useState<string>('t01');
+
+  const [teamModalOpen, setTeamModalOpen] = useState(false);
+  const [editingTeam, setEditingTeam] = useState<VplTeam | null>(null);
+
+  const [excelModalOpen, setExcelModalOpen] = useState(false);
+  const [excelDefaultTeamId, setExcelDefaultTeamId] = useState<string>('t01');
+
+  const teams = getTeamsList(state);
+  const teamMap = buildTeamMap(state);
+  const totalPlayersCount = state ? getPlayersList(state).length : 640;
+  const poolCount = state ? state.auctionPoolIds.length : 115;
 
   const primaryActionLabel =
     deskMode.kind === 'auctioneer'
-      ? 'Auctioneer Desk'
-      : `Desk: ${VPL_TEAM_MAP[deskMode.teamId]?.shortCode ?? 'Team'}`;
+      ? 'Admin & Auctioneer'
+      : `Desk: ${teamMap[deskMode.teamId]?.shortCode ?? 'Team'}`;
+
+  function openAddPlayer(teamId: string) {
+    setEditingPlayer(null);
+    setPlayerDefaultTeamId(teamId);
+    setPlayerModalOpen(true);
+  }
+
+  function openEditPlayer(player: VplPlayer) {
+    setEditingPlayer(player);
+    setPlayerDefaultTeamId(player.homeTeamId);
+    setPlayerModalOpen(true);
+  }
+
+  function openEditTeam(team: VplTeam) {
+    setEditingTeam(team);
+    setTeamModalOpen(true);
+  }
+
+  function openExcelImport(teamId: string) {
+    setExcelDefaultTeamId(teamId);
+    setExcelModalOpen(true);
+  }
+
+  if (checkingAuth) {
+    return (
+      <div
+        className="flex min-h-screen items-center justify-center bg-[#0B1120] px-6"
+        aria-busy="true"
+      >
+        <div className="h-[460px] w-full max-w-5xl animate-pulse rounded-2xl border border-slate-800 bg-slate-900/60" />
+      </div>
+    );
+  }
+
+  if (!authToken) {
+    return <AdminLoginPage mode={authMode} onAuthenticated={handleAuthenticated} />;
+  }
+
+  if (activeTab === 'broadcast' || isStandaloneScreen) {
+    if (!state) {
+      return (
+        <div
+          className="flex min-h-screen items-center justify-center bg-[#070B14] px-6 text-slate-300"
+          aria-busy="true"
+        >
+          <div className="h-[460px] w-full max-w-[1280px] animate-pulse rounded-2xl border border-slate-800 bg-slate-900/60" />
+        </div>
+      );
+    }
+
+    return (
+      <BroadcastStage
+        state={state}
+        connectionStatus={connectionStatus}
+        clockOffsetMs={clockOffsetMs}
+        isStandaloneScreen={isStandaloneScreen}
+        onExitBroadcast={() => setActiveTab('auction')}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#0B1120] text-slate-100">
@@ -48,7 +192,7 @@ export default function App() {
                 alt="VPL Crest"
                 referrerPolicy="no-referrer"
                 onError={() => setCrestFailed(true)}
-                className="h-8 w-8 rounded-md object-cover border border-slate-700"
+                className="h-8 w-8 rounded-md border border-slate-700 bg-black object-contain"
               />
             ) : (
               <span className="flex h-8 w-8 items-center justify-center rounded-md bg-amber-500 font-display text-xs font-bold text-slate-950">
@@ -60,7 +204,7 @@ export default function App() {
             </span>
           </button>
 
-          {/* Zone 2: Four single-line navigation links */}
+          {/* Zone 2: Five single-line navigation links */}
           <nav
             aria-label="Primary navigation"
             className="hidden md:flex items-center gap-6 text-sm font-medium"
@@ -68,9 +212,10 @@ export default function App() {
             {(
               [
                 { id: 'auction', label: 'Auction Floor' },
-                { id: 'squads', label: 'Squads (20)' },
-                { id: 'pool', label: 'Auction Pool (115)' },
-                { id: 'registry', label: 'League Registry (640)' },
+                { id: 'squads', label: `Squads (${teams.length})` },
+                { id: 'pool', label: `Auction Pool (${poolCount})` },
+                { id: 'registry', label: `League Registry (${totalPlayersCount})` },
+                { id: 'broadcast', label: 'Big Screen' },
               ] as const
             ).map((nav) => (
               <button
@@ -108,9 +253,10 @@ export default function App() {
           {(
             [
               { id: 'auction', label: 'Auction Floor' },
-              { id: 'squads', label: 'Squads (20)' },
-              { id: 'pool', label: 'Pool (115)' },
-              { id: 'registry', label: 'Registry (640)' },
+              { id: 'squads', label: `Squads (${teams.length})` },
+              { id: 'pool', label: `Pool (${poolCount})` },
+              { id: 'registry', label: `Registry (${totalPlayersCount})` },
+              { id: 'broadcast', label: 'Big Screen' },
             ] as const
           ).map((nav) => (
             <button
@@ -150,18 +296,24 @@ export default function App() {
                   setInspectedTeamId(teamId);
                   setActiveTab('squads');
                 }}
+                onEditPlayer={openEditPlayer}
               />
             )}
 
             {activeTab === 'squads' && (
               <SquadsDashboard
                 state={state}
+                deskMode={deskMode}
                 selectedTeamId={inspectedTeamId}
                 onSelectTeam={setInspectedTeamId}
                 onSwitchToTeamDesk={(teamId) => {
                   setDeskMode({ kind: 'team', teamId });
                   setActiveTab('auction');
                 }}
+                onEditTeam={openEditTeam}
+                onEditPlayer={openEditPlayer}
+                onAddPlayerToTeam={openAddPlayer}
+                onOpenExcelImport={openExcelImport}
               />
             )}
 
@@ -171,25 +323,62 @@ export default function App() {
                 deskMode={deskMode}
                 onSend={sendMessage}
                 onJumpToFloor={() => setActiveTab('auction')}
+                onEditPlayer={openEditPlayer}
               />
             )}
 
             {activeTab === 'registry' && (
-              <RegistryView state={state} onSend={sendMessage} />
+              <RegistryView
+                state={state}
+                deskMode={deskMode}
+                onSend={sendMessage}
+                onAddPlayer={openAddPlayer}
+                onEditPlayer={openEditPlayer}
+                onEditTeam={openEditTeam}
+                onOpenExcelImport={openExcelImport}
+              />
             )}
           </>
         )}
       </main>
 
       {state && (
-        <DeskModal
-          open={deskModalOpen}
-          deskMode={deskMode}
-          state={state}
-          onSelectDesk={setDeskMode}
-          onResetAuction={() => sendMessage({ type: 'auction:reset' })}
-          onClose={() => setDeskModalOpen(false)}
-        />
+        <>
+          <DeskModal
+            open={deskModalOpen}
+            deskMode={deskMode}
+            adminUsername={adminUsername}
+            state={state}
+            onSelectDesk={setDeskMode}
+            onResetAuction={() => sendMessage({ type: 'auction:reset' })}
+            onLogout={handleLogout}
+            onClose={() => setDeskModalOpen(false)}
+          />
+
+          <PlayerEditorModal
+            open={playerModalOpen}
+            player={editingPlayer}
+            defaultTeamId={playerDefaultTeamId}
+            teams={teams}
+            onClose={() => setPlayerModalOpen(false)}
+            onSaved={() => {}}
+          />
+
+          <TeamEditorModal
+            open={teamModalOpen}
+            team={editingTeam}
+            onClose={() => setTeamModalOpen(false)}
+            onSaved={() => {}}
+          />
+
+          <ExcelImportModal
+            open={excelModalOpen}
+            teams={teams}
+            defaultTeamId={excelDefaultTeamId}
+            onClose={() => setExcelModalOpen(false)}
+            onImported={() => {}}
+          />
+        </>
       )}
     </div>
   );

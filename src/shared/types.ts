@@ -12,6 +12,7 @@ export interface VplTeam {
   primaryColor: string;
   accentColor: string;
   totalBudget: number;
+  logoUrl?: string;
 }
 
 export interface PlayerStats {
@@ -32,6 +33,7 @@ export interface PlayerStats {
 
 export interface VplPlayer {
   id: string;
+  serialNumber?: string;
   name: string;
   homeTeamId: string;
   role: PlayerRole;
@@ -41,6 +43,7 @@ export interface VplPlayer {
   tier: PlayerTier;
   basePoints: number;
   defaultInAuctionPool: boolean;
+  photoUrl?: string;
   stats: PlayerStats;
 }
 
@@ -61,7 +64,7 @@ export interface SoldRecord {
 
 export interface ActivityLogItem {
   id: string;
-  type: 'bid' | 'sold' | 'unsold' | 'system' | 'pool';
+  type: 'bid' | 'sold' | 'unsold' | 'system' | 'pool' | 'admin';
   message: string;
   teamId?: string;
   amount?: number;
@@ -76,6 +79,8 @@ export interface TeamAuctionSnapshot {
 }
 
 export interface AuctionState {
+  teams: VplTeam[];
+  players: Record<string, VplPlayer>;
   auctionPoolIds: string[];
   currentLotIndex: number;
   currentPlayerId: string | null;
@@ -94,6 +99,7 @@ export interface AuctionState {
 }
 
 export type ClientWsMessage =
+  | { type: 'auth:authenticate'; token: string }
   | { type: 'bid:place'; teamId: string; amount: number }
   | { type: 'bid:undo' }
   | { type: 'lot:start'; lotIndex?: number }
@@ -108,4 +114,6 @@ export type ClientWsMessage =
 
 export type ServerWsMessage =
   | { type: 'auction:state'; state: AuctionState }
-  | { type: 'auction:error'; message: string };
+  | { type: 'auction:error'; message: string }
+  | { type: 'auth:unauthorized'; message: string };
+

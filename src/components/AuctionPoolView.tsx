@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
-import type { AuctionState, ClientWsMessage, PlayerRole } from '../shared/types.ts';
-import { VPL_PLAYER_MAP, VPL_TEAM_MAP } from '../shared/vplData.ts';
+import { Pencil, Search } from 'lucide-react';
+import type { AuctionState, ClientWsMessage, PlayerRole, VplPlayer } from '../shared/types.ts';
+import { buildTeamMap, getPlayersMap } from '../shared/stateHelpers.ts';
+import { getPlayerPortrait } from '../lib/auctionMath.ts';
 import type { DeskMode } from './DeskModal.tsx';
 
 interface AuctionPoolViewProps {
@@ -9,6 +10,7 @@ interface AuctionPoolViewProps {
   deskMode: DeskMode;
   onSend: (msg: ClientWsMessage) => void;
   onJumpToFloor: () => void;
+  onEditPlayer: (player: VplPlayer) => void;
 }
 
 type StatusFilter = 'all' | 'pending' | 'sold' | 'unsold';
@@ -18,16 +20,20 @@ export function AuctionPoolView({
   deskMode,
   onSend,
   onJumpToFloor,
+  onEditPlayer,
 }: AuctionPoolViewProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [roleFilter, setRoleFilter] = useState<'All' | PlayerRole>('All');
 
+  const teamMap = useMemo(() => buildTeamMap(state), [state]);
+  const playersMap = useMemo(() => getPlayersMap(state), [state]);
+
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return state.auctionPoolIds
       .map((playerId, index) => {
-        const player = VPL_PLAYER_MAP[playerId];
+        const player = playersMap[playerId];
         if (!player) return null;
         const sale = state.soldRecords[playerId] ?? null;
         const isUnsold = state.unsoldIds.includes(playerId);
@@ -53,7 +59,7 @@ export function AuctionPoolView({
         if (statusFilter !== 'all' && item.status !== statusFilter) return false;
         if (roleFilter !== 'All' && item.player.role !== roleFilter) return false;
         if (q) {
-          const homeName = VPL_TEAM_MAP[item.player.homeTeamId]?.name.toLowerCase() ?? '';
+          const homeName = teamMap[item.player.homeTeamId]?.name.toLowerCase() ?? '';
           return (
             item.player.name.toLowerCase().includes(q) ||
             homeName.includes(q) ||
@@ -62,7 +68,7 @@ export function AuctionPoolView({
         }
         return true;
       });
-  }, [state, search, statusFilter, roleFilter]);
+  }, [state, playersMap, teamMap, search, statusFilter, roleFilter]);
 
   const soldCount = Object.keys(state.soldRecords).length;
   const unsoldCount = state.unsoldIds.length;
@@ -74,7 +80,7 @@ export function AuctionPoolView({
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
           <div>
             <h1 className="font-display text-2xl font-bold text-white">
-              Official 115-Player Auction Shortlist
+              Official {state.auctionPoolIds.length}-Player Auction Shortlist
             </h1>
             <p className="mt-1 text-sm text-slate-400">
               Curated from all 20 feeder teams · Base Point 20 PTS · {soldCount} Sold ·{' '}
@@ -109,7 +115,6 @@ export function AuctionPoolView({
           </div>
         </div>
 
-        {/* Status Segmented Tabs */}
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {(
             [
@@ -134,7 +139,6 @@ export function AuctionPoolView({
           ))}
         </div>
 
-        {/* High-Density 115-Player Auction Table */}
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
@@ -148,14 +152,14 @@ export function AuctionPoolView({
                 <th className="px-3 py-3 text-right font-medium">Index</th>
                 <th className="px-3 py-3 text-right font-medium">Auction Status</th>
                 {deskMode.kind === 'auctioneer' && (
-                  <th className="px-3 py-3 text-right font-medium">Action</th>
+                  <th className="px-3 py-3 text-right font-medium">Admin</th>
                 )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
               {rows.map(({ lotNumber, index, player, sale, isUnsold, isOnBlock }) => {
-                const homeTeam = VPL_TEAM_MAP[player.homeTeamId];
-                const buyer = sale ? VPL_TEAM_MAP[sale.teamId] : null;
+                const homeTeam = teamMap[player.homeTeamId];
+                const buyer = sale ? teamMap[sale.teamId] : null;
                 return (
                   <tr
                     key={player.id}
@@ -167,8 +171,18 @@ export function AuctionPoolView({
                       #{lotNumber}
                     </td>
                     <td className="px-3 py-3">
-                      <div className="font-medium text-slate-100">{player.name}</div>
-                      <div className="text-xs text-slate-500">{player.battingStyle}</div>
+                      <div className="flex items-center gap-2.5">
+                        <img
+                          src={getPlayerPortrait(player)}
+                          alt={player.name}
+                          referrerPolicy="no-referrer"
+                          className="h-8 w-8 rounded-md object-cover object-top border border-slate-800"
+                        />
+                        <div>
+                          <div className="font-medium text-slate-100">{player.name}</div>
+                          <div className="text-xs text-slate-500">{player.battingStyle}</div>
+                        </div>
+                      </div>
                     </td>
                     <td className="px-3 py-3 text-xs text-slate-300">
                       <div>{player.role}</div>
@@ -202,18 +216,29 @@ export function AuctionPoolView({
                     </td>
                     {deskMode.kind === 'auctioneer' && (
                       <td className="px-3 py-3 text-right">
-                        {!sale && !isOnBlock && (
+                        <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => {
-                              onSend({ type: 'lot:start', lotIndex: index });
-                              onJumpToFloor();
-                            }}
-                            className="rounded border border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-amber-500 hover:text-amber-300 whitespace-nowrap"
+                            onClick={() => onEditPlayer(player)}
+                            className="rounded border border-slate-700 p-1.5 text-slate-300 hover:border-amber-500 hover:text-amber-300"
+                            title="Edit player"
+                            aria-label={`Edit ${player.name}`}
                           >
-                            Bring to Block
+                            <Pencil className="h-3.5 w-3.5" />
                           </button>
-                        )}
+                          {!sale && !isOnBlock && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSend({ type: 'lot:start', lotIndex: index });
+                                onJumpToFloor();
+                              }}
+                              className="rounded border border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-amber-500 hover:text-amber-300 whitespace-nowrap"
+                            >
+                              Bring to Block
+                            </button>
+                          )}
+                        </div>
                       </td>
                     )}
                   </tr>

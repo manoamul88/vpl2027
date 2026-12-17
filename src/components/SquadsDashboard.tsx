@@ -1,45 +1,76 @@
-import { useMemo, useState } from 'react';
-import { Search, UserPlus } from 'lucide-react';
-import type { AuctionState, PlayerRole } from '../shared/types.ts';
+import { useEffect, useMemo, useState } from 'react';
+import { Pencil, Plus, Search, Trash2, UserPlus } from 'lucide-react';
+import type { AuctionState, PlayerRole, VplPlayer, VplTeam } from '../shared/types.ts';
+import { AUCTION_POOL_TARGET, PLAYER_BASE_POINTS, TEAM_TOTAL_BUDGET } from '../shared/vplData.ts';
 import {
-  AUCTION_POOL_TARGET,
-  TEAM_TOTAL_BUDGET,
-  VPL_PLAYER_MAP,
-  VPL_TEAM_MAP,
-  VPL_TEAMS,
-} from '../shared/vplData.ts';
+  buildTeamMap,
+  getPlayersList,
+  getPlayersMap,
+  getTeamsList,
+} from '../shared/stateHelpers.ts';
 import {
   MAX_SQUAD_QUOTA,
   MIN_SQUAD_QUOTA,
   getMaxSafeBid,
+  getPlayerPortrait,
   getReservedPoints,
 } from '../lib/auctionMath.ts';
+import { authFetch } from '../lib/authSession.ts';
+import type { DeskMode } from './DeskModal.tsx';
 
 interface SquadsDashboardProps {
   state: AuctionState;
+  deskMode: DeskMode;
   selectedTeamId: string;
   onSelectTeam: (teamId: string) => void;
   onSwitchToTeamDesk: (teamId: string) => void;
+  onEditTeam: (team: VplTeam) => void;
+  onEditPlayer: (player: VplPlayer) => void;
+  onAddPlayerToTeam: (teamId: string) => void;
+  onOpenExcelImport: (teamId: string) => void;
 }
 
 type SortKey = 'budget-desc' | 'drafted-desc' | 'name-asc';
 
 export function SquadsDashboard({
   state,
+  deskMode,
   selectedTeamId,
   onSelectTeam,
   onSwitchToTeamDesk,
+  onEditTeam,
+  onEditPlayer,
+  onAddPlayerToTeam,
+  onOpenExcelImport,
 }: SquadsDashboardProps) {
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('budget-desc');
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [assignPlayerId, setAssignPlayerId] = useState('');
+  const [assignPrice, setAssignPrice] = useState(PLAYER_BASE_POINTS);
+  const [assignError, setAssignError] = useState<string | null>(null);
+  const [busyPlayerId, setBusyPlayerId] = useState<string | null>(null);
+
+  // Bulk squad release & club roster clear
+  const [selectedRosterIds, setSelectedRosterIds] = useState<Set<string>>(new Set());
+  const [confirmClearClub, setConfirmClearClub] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  const isAdmin = deskMode.kind === 'auctioneer';
+  const teams = useMemo(() => getTeamsList(state), [state]);
+  const teamMap = useMemo(() => buildTeamMap(state), [state]);
+  const playersMap = useMemo(() => getPlayersMap(state), [state]);
+  const playersList = useMemo(() => getPlayersList(state), [state]);
 
   const leagueSummary = useMemo(() => {
     let totalRemaining = 0;
+    let totalBudget = 0;
     let teamsMeetingMin = 0;
     let totalDrafted = 0;
 
-    for (const team of VPL_TEAMS) {
+    for (const team of teams) {
       const snap = state.teamBudgets[team.id];
+      totalBudget += team.totalBudget;
       if (!snap) continue;
       totalRemaining += snap.remainingBudget;
       totalDrafted += snap.playerIds.length;
@@ -56,16 +87,16 @@ export function SquadsDashboard({
 
     return {
       totalRemaining,
-      totalBudget: VPL_TEAMS.length * TEAM_TOTAL_BUDGET,
+      totalBudget,
       totalDrafted,
       teamsMeetingMin,
       topSale,
     };
-  }, [state]);
+  }, [state, teams]);
 
   const filteredTeams = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = VPL_TEAMS.filter(
+    const list = teams.filter(
       (t) =>
         !q ||
         t.name.toLowerCase().includes(q) ||
@@ -84,16 +115,16 @@ export function SquadsDashboard({
       }
       return a.name.localeCompare(b.name);
     });
-  }, [search, sortBy, state.teamBudgets]);
+  }, [teams, search, sortBy, state.teamBudgets]);
 
-  const activeTeam = VPL_TEAM_MAP[selectedTeamId] ?? VPL_TEAMS[0];
+  const activeTeam = teamMap[selectedTeamId] ?? teams[0];
   const activeSnap = state.teamBudgets[activeTeam.id];
 
   const activeRoster = useMemo(() => {
     const ids = activeSnap?.playerIds ?? [];
     return ids
       .map((pid) => {
-        const player = VPL_PLAYER_MAP[pid];
+        const player = playersMap[pid];
         const sale = state.soldRecords[pid];
         if (!player) return null;
         return {
@@ -103,7 +134,22 @@ export function SquadsDashboard({
         };
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
-  }, [activeSnap?.playerIds, state.soldRecords]);
+  }, [activeSnap?.playerIds, playersMap, state.soldRecords]);
+
+  useEffect(() => {
+    setSelectedRosterIds(new Set());
+    setConfirmClearClub(false);
+  }, [activeTeam.id]);
+
+  const undraftedAvailable = useMemo(() => {
+    return playersList
+      .filter((p) => !state.soldRecords[p.id])
+      .sort((a, b) => {
+        if (a.homeTeamId === activeTeam.id && b.homeTeamId !== activeTeam.id) return -1;
+        if (b.homeTeamId === activeTeam.id && a.homeTeamId !== activeTeam.id) return 1;
+        return a.name.localeCompare(b.name);
+      });
+  }, [playersList, state.soldRecords, activeTeam.id]);
 
   const roleCounts = useMemo(() => {
     const counts: Record<PlayerRole, number> = {
@@ -118,13 +164,87 @@ export function SquadsDashboard({
     return counts;
   }, [activeRoster]);
 
+  const clubPlayerCount = useMemo(
+    () => playersList.filter((p) => p.homeTeamId === activeTeam.id).length,
+    [playersList, activeTeam.id]
+  );
+
   const draftedCount = activeSnap?.playerIds.length ?? 0;
   const quotaPct = Math.min(100, Math.round((draftedCount / MIN_SQUAD_QUOTA) * 100));
+  const teamBudgetCap = activeTeam.totalBudget || TEAM_TOTAL_BUDGET;
   const budgetRemainingPct = Math.round(
-    ((activeSnap?.remainingBudget ?? TEAM_TOTAL_BUDGET) / TEAM_TOTAL_BUDGET) * 100
+    ((activeSnap?.remainingBudget ?? teamBudgetCap) / teamBudgetCap) * 100
   );
   const avgSpend =
     draftedCount > 0 ? Math.round((activeSnap?.spentBudget ?? 0) / draftedCount) : 0;
+
+  async function handleAssignSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!assignPlayerId) return;
+    setAssignError(null);
+    try {
+      const resp = await authFetch('/api/admin/squad/assign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          teamId: activeTeam.id,
+          playerId: assignPlayerId,
+          price: assignPrice,
+        }),
+      });
+      const res = (await resp.json()) as { error?: string };
+      if (!resp.ok) throw new Error(res.error || 'Could not assign player.');
+      setAssignOpen(false);
+      setAssignPlayerId('');
+      setAssignPrice(PLAYER_BASE_POINTS);
+    } catch (err) {
+      setAssignError(err instanceof Error ? err.message : 'Assignment failed.');
+    }
+  }
+
+  async function handleReleasePlayer(playerId: string) {
+    setBusyPlayerId(playerId);
+    try {
+      await authFetch('/api/admin/squad/release', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId }),
+      });
+    } finally {
+      setBusyPlayerId(null);
+    }
+  }
+
+  async function handleBulkRelease(releaseAll = false) {
+    setBulkBusy(true);
+    try {
+      await authFetch('/api/admin/squad/bulk-release', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          teamId: activeTeam.id,
+          playerIds: releaseAll ? [] : Array.from(selectedRosterIds),
+        }),
+      });
+      setSelectedRosterIds(new Set());
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleClearTeamClubPlayers() {
+    setBulkBusy(true);
+    try {
+      await authFetch('/api/admin/players/bulk-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'team', teamId: activeTeam.id }),
+      });
+      setConfirmClearClub(false);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -136,24 +256,22 @@ export function SquadsDashboard({
             {leagueSummary.totalRemaining.toLocaleString()} PTS
           </div>
           <div className="mt-1 text-xs text-slate-500 tabular-nums">
-            of {leagueSummary.totalBudget.toLocaleString()} PTS across 20 teams
+            of {leagueSummary.totalBudget.toLocaleString()} PTS across {teams.length} teams
           </div>
         </div>
 
         <div className="rounded-xl border border-slate-800 bg-[#111827] p-4">
           <div className="text-xs text-slate-400">Auction Draft Progress</div>
           <div className="mt-1 font-display text-2xl font-bold text-amber-400 tabular-nums">
-            {leagueSummary.totalDrafted} / {AUCTION_POOL_TARGET}
+            {leagueSummary.totalDrafted} / {state.auctionPoolIds.length || AUCTION_POOL_TARGET}
           </div>
-          <div className="mt-1 text-xs text-slate-500">
-            Players drafted from 115-player pool
-          </div>
+          <div className="mt-1 text-xs text-slate-500">Players drafted from shortlist</div>
         </div>
 
         <div className="rounded-xl border border-slate-800 bg-[#111827] p-4">
           <div className="text-xs text-slate-400">Minimum Quota Completed</div>
           <div className="mt-1 font-display text-2xl font-bold text-emerald-400 tabular-nums">
-            {leagueSummary.teamsMeetingMin} / 20 Teams
+            {leagueSummary.teamsMeetingMin} / {teams.length} Teams
           </div>
           <div className="mt-1 text-xs text-slate-500 tabular-nums">
             Target {MIN_SQUAD_QUOTA} min · {MAX_SQUAD_QUOTA} max auction slots
@@ -162,16 +280,16 @@ export function SquadsDashboard({
 
         <div className="rounded-xl border border-slate-800 bg-[#111827] p-4">
           <div className="text-xs text-slate-400">Highest Signing</div>
-          {leagueSummary.topSale ? (
+          {leagueSummary.topSale && playersMap[leagueSummary.topSale.playerId] ? (
             <>
               <div className="mt-1 truncate font-display text-xl font-bold text-white">
-                {VPL_PLAYER_MAP[leagueSummary.topSale.playerId]?.name}
+                {playersMap[leagueSummary.topSale.playerId].name}
               </div>
               <div className="mt-1 text-xs text-slate-400 tabular-nums">
                 <span className="font-mono font-semibold text-amber-400">
                   {leagueSummary.topSale.price} PTS
                 </span>{' '}
-                · {VPL_TEAM_MAP[leagueSummary.topSale.teamId]?.shortCode}
+                · {teamMap[leagueSummary.topSale.teamId]?.shortCode}
               </div>
             </>
           ) : (
@@ -185,15 +303,15 @@ export function SquadsDashboard({
 
       {/* Master-Detail 20-Team Squad Management Workspace */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left 7 Cols: 20 Franchises Standings & Purse Table */}
+        {/* Left 7 Cols */}
         <section className="rounded-xl border border-slate-800 bg-[#111827] lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4">
             <div>
               <h2 className="text-base font-semibold text-slate-100">
-                20 Franchises — Budget &amp; Quota Tracker
+                {teams.length} Franchises — Budget &amp; Quota Tracker
               </h2>
               <p className="text-xs text-slate-400">
-                Select any franchise to inspect their drafted squad and role balance.
+                Select any franchise to add, edit, upload, or bulk-remove players.
               </p>
             </div>
 
@@ -237,7 +355,7 @@ export function SquadsDashboard({
                 {filteredTeams.map((team) => {
                   const snap = state.teamBudgets[team.id];
                   const count = snap?.playerIds.length ?? 0;
-                  const remaining = snap?.remainingBudget ?? TEAM_TOTAL_BUDGET;
+                  const remaining = snap?.remainingBudget ?? team.totalBudget;
                   const maxSafe = getMaxSafeBid(snap);
                   const isSelected = team.id === activeTeam.id;
                   const quotaMet = count >= MIN_SQUAD_QUOTA;
@@ -253,12 +371,21 @@ export function SquadsDashboard({
                     >
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2.5">
-                          <span
-                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-[11px] font-bold text-white"
-                            style={{ backgroundColor: team.primaryColor }}
-                          >
-                            {team.shortCode}
-                          </span>
+                          {team.logoUrl ? (
+                            <img
+                              src={team.logoUrl}
+                              alt={team.shortCode}
+                              referrerPolicy="no-referrer"
+                              className="h-7 w-7 shrink-0 rounded object-cover border border-slate-700"
+                            />
+                          ) : (
+                            <span
+                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-[11px] font-bold text-white"
+                              style={{ backgroundColor: team.primaryColor }}
+                            >
+                              {team.shortCode}
+                            </span>
+                          )}
                           <div className="min-w-0">
                             <div className="truncate font-medium text-slate-100">{team.name}</div>
                             <div className="text-xs text-slate-500">{team.zone}</div>
@@ -273,7 +400,9 @@ export function SquadsDashboard({
                         <div className="ml-auto mt-1 h-1 w-20 overflow-hidden rounded-full bg-slate-800">
                           <div
                             className="h-full bg-amber-500"
-                            style={{ width: `${(remaining / TEAM_TOTAL_BUDGET) * 100}%` }}
+                            style={{
+                              width: `${Math.min(100, (remaining / (team.totalBudget || TEAM_TOTAL_BUDGET)) * 100)}%`,
+                            }}
                           />
                         </div>
                       </td>
@@ -314,34 +443,172 @@ export function SquadsDashboard({
           </div>
         </section>
 
-        {/* Right 5 Cols: Selected Franchise Detailed Squad Sheet */}
+        {/* Right 5 Cols */}
         <section className="rounded-xl border border-slate-800 bg-[#111827] lg:col-span-5">
           <div className="border-b border-slate-800 p-5">
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex items-center gap-3">
-                <span
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-sm font-bold text-white"
-                  style={{ backgroundColor: activeTeam.primaryColor }}
-                >
-                  {activeTeam.shortCode}
-                </span>
+                {activeTeam.logoUrl ? (
+                  <img
+                    src={activeTeam.logoUrl}
+                    alt={activeTeam.shortCode}
+                    referrerPolicy="no-referrer"
+                    className="h-12 w-12 shrink-0 rounded-lg border border-slate-700 object-cover"
+                  />
+                ) : (
+                  <span
+                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg text-sm font-bold text-white"
+                    style={{ backgroundColor: activeTeam.primaryColor }}
+                  >
+                    {activeTeam.shortCode}
+                  </span>
+                )}
                 <div>
                   <h2 className="font-display text-xl font-bold text-white">{activeTeam.name}</h2>
                   <p className="text-xs text-slate-400">
-                    Zone: {activeTeam.zone} · Owner: {activeTeam.ownerName}
+                    Zone: {activeTeam.zone} · Owner: {activeTeam.ownerName} · {clubPlayerCount}{' '}
+                    club players
                   </p>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => onSwitchToTeamDesk(activeTeam.id)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400 whitespace-nowrap shrink-0"
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                Bid as Team
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => onEditTeam(activeTeam)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-amber-500 hover:text-amber-300 whitespace-nowrap shrink-0"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit Team / Logo
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onSwitchToTeamDesk(activeTeam.id)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400 whitespace-nowrap shrink-0"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Bid as Team
+                </button>
+              </div>
             </div>
+
+            {isAdmin && (
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onAddPlayerToTeam(activeTeam.id)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0B1120] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-amber-500 hover:text-amber-300"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Player
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenExcelImport(activeTeam.id)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0B1120] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500 hover:text-emerald-300"
+                >
+                  Upload Excel Roster
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssignError(null);
+                    setAssignOpen((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0B1120] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-amber-500 hover:text-amber-300"
+                >
+                  Assign to Squad
+                </button>
+                {clubPlayerCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearClub((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-500/20"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Clear Club List ({clubPlayerCount})
+                  </button>
+                )}
+              </div>
+            )}
+
+            {confirmClearClub && isAdmin && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-500/40 bg-red-950/40 px-3.5 py-2.5 text-xs text-red-200">
+                <span>
+                  Remove all {clubPlayerCount} registered players from {activeTeam.name}?
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearClub(false)}
+                    className="rounded border border-slate-700 px-2.5 py-1 text-slate-300 hover:bg-slate-800"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={handleClearTeamClubPlayers}
+                    className="rounded bg-red-600 px-2.5 py-1 font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                  >
+                    {bulkBusy ? 'Clearing...' : 'Confirm Clear'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {assignOpen && isAdmin && (
+              <form
+                onSubmit={handleAssignSubmit}
+                className="mt-4 space-y-3 rounded-lg border border-amber-500/30 bg-[#0B1120] p-3.5"
+              >
+                <div className="text-xs font-semibold text-amber-300">
+                  Direct Admin Squad Assignment ({activeTeam.shortCode})
+                </div>
+                {assignError && <div className="text-xs text-red-400">{assignError}</div>}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <select
+                    required
+                    value={assignPlayerId}
+                    onChange={(e) => setAssignPlayerId(e.target.value)}
+                    className="rounded-md border border-slate-700 bg-[#111827] px-2.5 py-1.5 text-xs text-white sm:col-span-2"
+                  >
+                    <option value="">Choose undrafted player...</option>
+                    {undraftedAvailable.slice(0, 150).map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.role} · {teamMap[p.homeTeamId]?.shortCode})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={PLAYER_BASE_POINTS}
+                    step={5}
+                    value={assignPrice}
+                    onChange={(e) => setAssignPrice(Number(e.target.value))}
+                    className="rounded-md border border-slate-700 bg-[#111827] px-2.5 py-1.5 font-mono text-xs text-white"
+                    placeholder="PTS"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAssignOpen(false)}
+                    className="rounded px-2.5 py-1 text-xs text-slate-400 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-500"
+                  >
+                    Confirm Draft
+                  </button>
+                </div>
+              </form>
+            )}
 
             {/* Purse & Quota Bars */}
             <div className="mt-5 grid grid-cols-2 gap-4 rounded-lg border border-slate-800 bg-[#0B1120] p-4">
@@ -353,12 +620,12 @@ export function SquadsDashboard({
                   </span>
                 </div>
                 <div className="mt-1 font-mono text-lg font-bold text-amber-400 tabular-nums">
-                  {activeSnap?.remainingBudget ?? TEAM_TOTAL_BUDGET} / {TEAM_TOTAL_BUDGET} PTS
+                  {activeSnap?.remainingBudget ?? teamBudgetCap} / {teamBudgetCap} PTS
                 </div>
                 <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                   <div
                     className="h-full bg-amber-500 transition-all"
-                    style={{ width: `${budgetRemainingPct}%` }}
+                    style={{ width: `${Math.min(100, budgetRemainingPct)}%` }}
                   />
                 </div>
               </div>
@@ -401,7 +668,6 @@ export function SquadsDashboard({
               </div>
             </div>
 
-            {/* Role Composition Breakdown */}
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3 text-xs text-slate-400 tabular-nums">
               <span>
                 Batsmen: <strong className="text-slate-200">{roleCounts.Batsman}</strong>
@@ -420,51 +686,123 @@ export function SquadsDashboard({
 
           {/* Drafted Squad Roster Table */}
           <div className="p-5">
-            <div className="mb-3 flex items-center justify-between">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-200">
                 Drafted Players ({activeRoster.length})
               </h3>
-              <span className="text-xs text-slate-500 tabular-nums">
-                Max {MAX_SQUAD_QUOTA} auction slots
-              </span>
+              {isAdmin && activeRoster.length > 0 ? (
+                <div className="flex items-center gap-2">
+                  {selectedRosterIds.size > 0 && (
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={() => handleBulkRelease(false)}
+                      className="rounded border border-red-500/40 bg-red-500/15 px-2.5 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-500/25"
+                    >
+                      Release Selected ({selectedRosterIds.size})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={() => handleBulkRelease(true)}
+                    className="rounded border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:border-red-500 hover:text-red-300"
+                  >
+                    Release All
+                  </button>
+                </div>
+              ) : (
+                <span className="text-xs text-slate-500 tabular-nums">
+                  Max {MAX_SQUAD_QUOTA} auction slots
+                </span>
+              )}
             </div>
 
             {activeRoster.length === 0 ? (
               <div className="rounded-lg border border-dashed border-slate-800 bg-[#0B1120] p-8 text-center">
                 <p className="text-sm font-medium text-slate-300">No players drafted yet</p>
                 <p className="mt-1 text-xs text-slate-500">
-                  {activeTeam.name} holds all {TEAM_TOTAL_BUDGET} PTS and needs at least{' '}
-                  {MIN_SQUAD_QUOTA} players from the 115-player auction pool.
+                  {activeTeam.name} holds all {teamBudgetCap} PTS and needs at least{' '}
+                  {MIN_SQUAD_QUOTA} players from the auction pool.
                 </p>
               </div>
             ) : (
               <div className="divide-y divide-slate-800/80">
-                {activeRoster.map(({ player, price }) => (
-                  <div
-                    key={player.id}
-                    className="flex items-center justify-between gap-3 py-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-slate-100">
-                        {player.name}
+                {activeRoster.map(({ player, price }) => {
+                  const checked = selectedRosterIds.has(player.id);
+                  return (
+                    <div
+                      key={player.id}
+                      className="flex items-center justify-between gap-3 py-3"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        {isAdmin && (
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setSelectedRosterIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(player.id)) next.delete(player.id);
+                                else next.add(player.id);
+                                return next;
+                              })
+                            }
+                            aria-label={`Select ${player.name}`}
+                            className="h-4 w-4 shrink-0 rounded border-slate-600 bg-slate-900 accent-amber-500"
+                          />
+                        )}
+                        <img
+                          src={getPlayerPortrait(player)}
+                          alt={player.name}
+                          referrerPolicy="no-referrer"
+                          className="h-9 w-9 shrink-0 rounded-md border border-slate-800 object-cover object-top"
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-medium text-slate-100">
+                            {player.name}
+                          </div>
+                          <div className="text-xs text-slate-400">
+                            {player.role} · {player.battingStyle} · {player.tier}
+                          </div>
+                        </div>
                       </div>
-                      <div className="text-xs text-slate-400">
-                        {player.role} · {player.tier} ·{' '}
-                        {player.role === 'Bowler'
-                          ? `${player.stats.wickets} wkts (${player.stats.economy} econ)`
-                          : `${player.stats.runs} runs (${player.stats.strikeRate} SR)`}
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="text-right tabular-nums">
+                          <div className="font-mono text-sm font-bold text-amber-400">
+                            {price} PTS
+                          </div>
+                          <div className="text-[11px] text-slate-500">Age {player.age}</div>
+                        </div>
+
+                        {isAdmin && (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onEditPlayer(player)}
+                              className="rounded border border-slate-700 p-1.5 text-slate-300 hover:border-amber-500 hover:text-amber-300"
+                              title="Edit player & photo"
+                              aria-label={`Edit ${player.name}`}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyPlayerId === player.id}
+                              onClick={() => handleReleasePlayer(player.id)}
+                              className="rounded border border-slate-700 p-1.5 text-slate-300 hover:border-red-500 hover:text-red-400 disabled:opacity-40"
+                              title="Release from squad (refunds PTS)"
+                              aria-label={`Release ${player.name}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
-                    <div className="text-right shrink-0 tabular-nums">
-                      <div className="font-mono text-sm font-bold text-amber-400">
-                        {price} PTS
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        Index {player.stats.scoutingIndex}
-                      </div>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

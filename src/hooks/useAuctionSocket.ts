@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AuctionState, ClientWsMessage, ServerWsMessage } from '../shared/types.ts';
+import { authFetch } from '../lib/authSession.ts';
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting';
 
-export function useAuctionSocket() {
+export function useAuctionSocket(authToken: string | null, onUnauthorized?: () => void) {
   const [state, setState] = useState<AuctionState | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -12,6 +13,8 @@ export function useAuctionSocket() {
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
+  const onUnauthorizedRef = useRef(onUnauthorized);
+  onUnauthorizedRef.current = onUnauthorized;
 
   const applyIncomingState = useCallback((incoming: AuctionState) => {
     setState(incoming);
@@ -23,8 +26,21 @@ export function useAuctionSocket() {
   useEffect(() => {
     mountedRef.current = true;
 
-    // Hydrate immediately via HTTP while WebSocket handshakes
-    fetch('/api/state')
+    if (!authToken) {
+      setState(null);
+      setConnectionStatus('connecting');
+      setErrorMessage(null);
+      if (reconnectTimerRef.current !== null) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      wsRef.current?.close();
+      wsRef.current = null;
+      return;
+    }
+
+    // Hydrate immediately via authenticated HTTP while WebSocket handshakes
+    authFetch('/api/state')
       .then((r) => (r.ok ? r.json() : null))
       .then((data: AuctionState | null) => {
         if (mountedRef.current && data) {
@@ -36,7 +52,7 @@ export function useAuctionSocket() {
       });
 
     function connect() {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || !authToken) return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${protocol}//${window.location.host}/ws`;
       const socket = new WebSocket(wsUrl);
@@ -44,7 +60,12 @@ export function useAuctionSocket() {
 
       socket.onopen = () => {
         if (!mountedRef.current) return;
-        setConnectionStatus('connected');
+        socket.send(
+          JSON.stringify({
+            type: 'auth:authenticate',
+            token: authToken,
+          } satisfies ClientWsMessage)
+        );
       };
 
       socket.onmessage = (event) => {
@@ -52,17 +73,24 @@ export function useAuctionSocket() {
         try {
           const parsed = JSON.parse(event.data) as ServerWsMessage;
           if (parsed.type === 'auction:state') {
+            setConnectionStatus('connected');
             applyIncomingState(parsed.state);
           } else if (parsed.type === 'auction:error') {
             setErrorMessage(parsed.message);
+          } else if (parsed.type === 'auth:unauthorized') {
+            onUnauthorizedRef.current?.();
           }
         } catch {
           // Ignore invalid payloads
         }
       };
 
-      socket.onclose = () => {
+      socket.onclose = (ev) => {
         if (!mountedRef.current) return;
+        if (ev.code === 4001) {
+          onUnauthorizedRef.current?.();
+          return;
+        }
         setConnectionStatus('reconnecting');
         reconnectTimerRef.current = window.setTimeout(connect, 1500);
       };
@@ -81,7 +109,7 @@ export function useAuctionSocket() {
       }
       wsRef.current?.close();
     };
-  }, [applyIncomingState]);
+  }, [authToken, applyIncomingState]);
 
   const sendMessage = useCallback((msg: ClientWsMessage) => {
     const socket = wsRef.current;

@@ -5,6 +5,7 @@ import {
   Clock,
   Gavel,
   Pause,
+  Pencil,
   Play,
   RotateCcw,
   SkipForward,
@@ -12,20 +13,13 @@ import {
   UserCheck,
   XCircle,
 } from 'lucide-react';
-import type { AuctionState, ClientWsMessage } from '../shared/types.ts';
-import {
-  AUCTION_POOL_TARGET,
-  PLAYER_BASE_POINTS,
-  TEAM_TOTAL_BUDGET,
-  VPL_PLAYER_MAP,
-  VPL_TEAM_MAP,
-  VPL_TEAMS,
-} from '../shared/vplData.ts';
+import type { AuctionState, ClientWsMessage, VplPlayer } from '../shared/types.ts';
+import { PLAYER_BASE_POINTS, TEAM_TOTAL_BUDGET } from '../shared/vplData.ts';
+import { buildTeamMap, getPlayersMap, getTeamsList } from '../shared/stateHelpers.ts';
 import {
   MAX_SQUAD_QUOTA,
   MIN_SQUAD_QUOTA,
   getMaxSafeBid,
-  getNextMinimumBid,
   getPlayerPortrait,
   validateBidClient,
 } from '../lib/auctionMath.ts';
@@ -42,6 +36,7 @@ interface AuctionFloorProps {
   onSend: (msg: ClientWsMessage) => void;
   onOpenDeskModal: () => void;
   onInspectTeam: (teamId: string) => void;
+  onEditPlayer: (player: VplPlayer) => void;
 }
 
 export function AuctionFloor({
@@ -54,12 +49,17 @@ export function AuctionFloor({
   onSend,
   onOpenDeskModal,
   onInspectTeam,
+  onEditPlayer,
 }: AuctionFloorProps) {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [selectedStep, setSelectedStep] = useState<number>(5);
-  const [activePaddleTeamId, setActivePaddleTeamId] = useState<string>(VPL_TEAMS[0].id);
+  const [activePaddleTeamId, setActivePaddleTeamId] = useState<string>('t01');
   const [customBidInput, setCustomBidInput] = useState<string>('');
   const [imgFailed, setImgFailed] = useState<boolean>(false);
+
+  const teams = useMemo(() => getTeamsList(state), [state]);
+  const teamMap = useMemo(() => buildTeamMap(state), [state]);
+  const playersMap = useMemo(() => getPlayersMap(state), [state]);
 
   const effectiveTeamId = deskMode.kind === 'team' ? deskMode.teamId : activePaddleTeamId;
 
@@ -68,16 +68,17 @@ export function AuctionFloor({
     return () => clearInterval(id);
   }, []);
 
+  const currentPlayer = state.currentPlayerId ? playersMap[state.currentPlayerId] : null;
+
   useEffect(() => {
     setImgFailed(false);
     setCustomBidInput('');
-  }, [state.currentPlayerId]);
+  }, [state.currentPlayerId, currentPlayer?.photoUrl]);
 
-  const currentPlayer = state.currentPlayerId ? VPL_PLAYER_MAP[state.currentPlayerId] : null;
-  const homeTeam = currentPlayer ? VPL_TEAM_MAP[currentPlayer.homeTeamId] : null;
-  const leadingTeam = state.highestBidderTeamId ? VPL_TEAM_MAP[state.highestBidderTeamId] : null;
-  const activeTeam = VPL_TEAM_MAP[effectiveTeamId];
-  const activeTeamSnapshot = state.teamBudgets[effectiveTeamId];
+  const homeTeam = currentPlayer ? teamMap[currentPlayer.homeTeamId] : null;
+  const leadingTeam = state.highestBidderTeamId ? teamMap[state.highestBidderTeamId] : null;
+  const activeTeam = teamMap[effectiveTeamId] ?? teams[0];
+  const activeTeamSnapshot = state.teamBudgets[activeTeam?.id ?? effectiveTeamId];
 
   const remainingSeconds = useMemo(() => {
     if (state.lotStatus === 'paused') {
@@ -100,7 +101,8 @@ export function AuctionFloor({
     return Math.min(100, (ms / 25000) * 100);
   }, [state.lotStatus, state.lotEndsAt, state.remainingSecondsOnPause, nowMs, clockOffsetMs]);
 
-  const nextMinBid = getNextMinimumBid(state.currentBid);
+  const minBasePoints = currentPlayer?.basePoints ?? PLAYER_BASE_POINTS;
+  const nextMinBid = state.currentBid === 0 ? minBasePoints : state.currentBid + 5;
   const customBidNumber = Number(customBidInput);
   const customValidation = useMemo(() => {
     if (!customBidInput.trim()) return null;
@@ -115,13 +117,13 @@ export function AuctionFloor({
     const list: { index: number; playerId: string }[] = [];
     for (let i = state.currentLotIndex + 1; i < state.auctionPoolIds.length; i++) {
       const pid = state.auctionPoolIds[i];
-      if (!state.soldRecords[pid] && !state.unsoldIds.includes(pid)) {
+      if (playersMap[pid] && !state.soldRecords[pid] && !state.unsoldIds.includes(pid)) {
         list.push({ index: i, playerId: pid });
       }
       if (list.length >= 6) break;
     }
     return list;
-  }, [state.auctionPoolIds, state.currentLotIndex, state.soldRecords, state.unsoldIds]);
+  }, [state.auctionPoolIds, state.currentLotIndex, state.soldRecords, state.unsoldIds, playersMap]);
 
   const timerStageLabel =
     state.lotStatus === 'live'
@@ -143,10 +145,10 @@ export function AuctionFloor({
   const quickAmounts =
     state.currentBid === 0
       ? [
-          { label: `Open · ${PLAYER_BASE_POINTS} PTS`, amount: PLAYER_BASE_POINTS },
-          { label: 'Jump · 30 PTS', amount: 30 },
-          { label: 'Jump · 50 PTS', amount: 50 },
-          { label: 'Jump · 100 PTS', amount: 100 },
+          { label: `Open · ${minBasePoints} PTS`, amount: minBasePoints },
+          { label: `Jump · ${Math.max(30, minBasePoints + 10)} PTS`, amount: Math.max(30, minBasePoints + 10) },
+          { label: `Jump · ${Math.max(50, minBasePoints + 30)} PTS`, amount: Math.max(50, minBasePoints + 30) },
+          { label: `Jump · ${Math.max(100, minBasePoints + 80)} PTS`, amount: Math.max(100, minBasePoints + 80) },
         ]
       : [
           { label: `+5 (${state.currentBid + 5})`, amount: state.currentBid + 5 },
@@ -174,7 +176,7 @@ export function AuctionFloor({
           </span>
           <span aria-hidden="true">·</span>
           <span className="tabular-nums">
-            Sold {soldCount} / {AUCTION_POOL_TARGET}
+            Sold {soldCount} / {state.auctionPoolIds.length}
           </span>
           <span aria-hidden="true">·</span>
           <span className="tabular-nums">Unsold {unsoldCount}</span>
@@ -187,8 +189,8 @@ export function AuctionFloor({
             Active Desk:{' '}
             <strong className="text-slate-100">
               {deskMode.kind === 'auctioneer'
-                ? 'Auctioneer Master'
-                : VPL_TEAM_MAP[deskMode.teamId]?.name}
+                ? 'Admin & Auctioneer'
+                : teamMap[deskMode.teamId]?.name}
             </strong>
           </span>
           <button
@@ -222,7 +224,6 @@ export function AuctionFloor({
 
       {/* Main 12-Column Auction Stage */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left/Center 8 cols: Player Block + Timer + Bidding Console */}
         <div className="space-y-6 lg:col-span-8">
           {currentPlayer ? (
             <section className="overflow-hidden rounded-xl border border-slate-800 bg-[#111827]">
@@ -234,14 +235,25 @@ export function AuctionFloor({
                       Lot #{state.currentLotIndex + 1} of {state.auctionPoolIds.length}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span>{currentPlayer.tier}</span>
+                    <span>
+                      Serial No: {currentPlayer.serialNumber || `#${state.currentLotIndex + 1}`}
+                    </span>
                     <span aria-hidden="true">·</span>
-                    <span>Base {PLAYER_BASE_POINTS} PTS</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Home Club: {homeTeam?.name}</span>
+                    <span>Base {minBasePoints} PTS</span>
                   </div>
 
                   <div className="flex items-center gap-3">
+                    {deskMode.kind === 'auctioneer' && (
+                      <button
+                        type="button"
+                        onClick={() => onEditPlayer(currentPlayer)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-amber-500 hover:text-amber-300 whitespace-nowrap"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        Edit Player / Photo
+                      </button>
+                    )}
+
                     <span
                       className={`text-xs font-semibold ${
                         state.lotStatus === 'sold'
@@ -268,7 +280,6 @@ export function AuctionFloor({
                   </div>
                 </div>
 
-                {/* Real-time countdown progress bar */}
                 <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                   <div
                     className={`h-full transition-all duration-200 ${
@@ -283,13 +294,13 @@ export function AuctionFloor({
                 </div>
               </div>
 
-              {/* Player Identity & Career Stats */}
+              {/* Player Photo & Basic Profile */}
               <div className="grid grid-cols-1 gap-6 p-6 md:grid-cols-12">
                 <div className="md:col-span-4">
                   <div className="relative aspect-square w-full overflow-hidden rounded-xl border border-slate-800 bg-slate-900">
                     {!imgFailed ? (
                       <img
-                        src={getPlayerPortrait(currentPlayer.role)}
+                        src={getPlayerPortrait(currentPlayer)}
                         alt={`${currentPlayer.name} — ${currentPlayer.role}`}
                         referrerPolicy="no-referrer"
                         onError={() => setImgFailed(true)}
@@ -306,14 +317,6 @@ export function AuctionFloor({
                         <span className="mt-2 text-xs text-slate-400">{currentPlayer.role}</span>
                       </div>
                     )}
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-3">
-                      <div className="text-xs font-medium text-slate-300">
-                        Scouting Index{' '}
-                        <span className="font-mono font-bold text-amber-400 tabular-nums">
-                          {currentPlayer.stats.scoutingIndex}
-                        </span>
-                      </div>
-                    </div>
                   </div>
                 </div>
 
@@ -323,71 +326,32 @@ export function AuctionFloor({
                       {currentPlayer.name}
                     </h1>
                     <p className="mt-1.5 text-sm text-slate-400">
-                      {currentPlayer.role} · {currentPlayer.battingStyle} ·{' '}
-                      {currentPlayer.bowlingStyle} · Age {currentPlayer.age}
+                      {homeTeam?.name ?? currentPlayer.homeTeamId} · {currentPlayer.role}
                     </p>
                   </div>
 
-                  {/* Clean Tabular Career Stats Grid */}
-                  <div className="grid grid-cols-3 gap-x-4 gap-y-3 border-y border-slate-800 py-4 sm:grid-cols-6">
+                  {/* Player Auction Details: Serial Number, Home Team Name, Playing Role */}
+                  <div className="grid grid-cols-1 gap-x-6 gap-y-4 border-y border-slate-800 py-4 sm:grid-cols-3">
                     <div>
-                      <div className="text-xs text-slate-400">Matches</div>
-                      <div className="mt-0.5 font-mono text-base font-semibold text-slate-100 tabular-nums">
-                        {currentPlayer.stats.matches}
+                      <div className="text-xs text-slate-400">Serial Number</div>
+                      <div className="mt-0.5 font-mono text-sm font-semibold text-amber-400 tabular-nums">
+                        {currentPlayer.serialNumber || `#${state.currentLotIndex + 1}`}
                       </div>
                     </div>
                     <div>
-                      <div className="text-xs text-slate-400">Runs</div>
-                      <div className="mt-0.5 font-mono text-base font-semibold text-slate-100 tabular-nums">
-                        {currentPlayer.stats.runs}
+                      <div className="text-xs text-slate-400">Home Team Name</div>
+                      <div className="mt-0.5 text-sm font-semibold text-slate-100">
+                        {homeTeam?.name ?? currentPlayer.homeTeamId}
                       </div>
                     </div>
                     <div>
-                      <div className="text-xs text-slate-400">Strike Rate</div>
-                      <div className="mt-0.5 font-mono text-base font-semibold text-slate-100 tabular-nums">
-                        {currentPlayer.stats.strikeRate}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-xs text-slate-400">Bat Avg</div>
-                      <div className="mt-0.5 font-mono text-base font-semibold text-slate-100 tabular-nums">
-                        {currentPlayer.stats.battingAvg}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-xs text-slate-400">Wickets</div>
-                      <div className="mt-0.5 font-mono text-base font-semibold text-slate-100 tabular-nums">
-                        {currentPlayer.stats.wickets}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-xs text-slate-400">Economy</div>
-                      <div className="mt-0.5 font-mono text-base font-semibold text-slate-100 tabular-nums">
-                        {currentPlayer.stats.economy > 0 ? currentPlayer.stats.economy : '—'}
+                      <div className="text-xs text-slate-400">Playing Role</div>
+                      <div className="mt-0.5 text-sm font-semibold text-slate-100">
+                        {currentPlayer.role}
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-400 tabular-nums">
-                    <span>
-                      High Score: <strong className="text-slate-200">{currentPlayer.stats.highScore}</strong>
-                    </span>
-                    <span>
-                      50s / 100s:{' '}
-                      <strong className="text-slate-200">
-                        {currentPlayer.stats.fifties} / {currentPlayer.stats.hundreds}
-                      </strong>
-                    </span>
-                    <span>
-                      Best Bowling:{' '}
-                      <strong className="text-slate-200">{currentPlayer.stats.bestBowling}</strong>
-                    </span>
-                    <span>
-                      Catches: <strong className="text-slate-200">{currentPlayer.stats.catches}</strong>
-                    </span>
-                  </div>
-
-                  {/* Current Bid / Hammer Outcome Banner */}
                   <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-800 bg-[#0B1120] px-4 py-3.5">
                     <div>
                       <div className="text-xs text-slate-400">
@@ -398,7 +362,7 @@ export function AuctionFloor({
                             : 'Current Highest Bid'}
                       </div>
                       <div className="mt-0.5 font-display text-3xl font-bold text-amber-400 tabular-nums">
-                        {state.currentBid === 0 ? `${PLAYER_BASE_POINTS} PTS` : `${state.currentBid} PTS`}
+                        {state.currentBid === 0 ? `${minBasePoints} PTS` : `${state.currentBid} PTS`}
                       </div>
                     </div>
 
@@ -408,12 +372,21 @@ export function AuctionFloor({
                         onClick={() => onInspectTeam(leadingTeam.id)}
                         className="flex items-center gap-3 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-left transition-colors hover:border-slate-600"
                       >
-                        <span
-                          className="flex h-8 w-8 items-center justify-center rounded-md text-xs font-bold text-white"
-                          style={{ backgroundColor: leadingTeam.primaryColor }}
-                        >
-                          {leadingTeam.shortCode}
-                        </span>
+                        {leadingTeam.logoUrl ? (
+                          <img
+                            src={leadingTeam.logoUrl}
+                            alt={leadingTeam.shortCode}
+                            referrerPolicy="no-referrer"
+                            className="h-8 w-8 rounded-md object-cover border border-slate-700"
+                          />
+                        ) : (
+                          <span
+                            className="flex h-8 w-8 items-center justify-center rounded-md text-xs font-bold text-white"
+                            style={{ backgroundColor: leadingTeam.primaryColor }}
+                          >
+                            {leadingTeam.shortCode}
+                          </span>
+                        )}
                         <div>
                           <div className="text-xs text-slate-400">
                             {state.lotStatus === 'sold' ? 'Sold To' : 'Leading Franchise'}
@@ -425,7 +398,7 @@ export function AuctionFloor({
                       <div className="text-sm text-slate-400">
                         {state.lotStatus === 'unsold'
                           ? 'No bids placed on this lot'
-                          : 'Awaiting opening 20 PTS bid'}
+                          : `Awaiting opening ${minBasePoints} PTS bid`}
                       </div>
                     )}
                   </div>
@@ -460,22 +433,31 @@ export function AuctionFloor({
                   </div>
                 ) : (
                   <div className="space-y-5">
-                    {/* Selected Team Purse & Instant Quota Validation Summary */}
                     <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-800 bg-[#0B1120] px-4 py-3">
                       <div className="flex items-center gap-3">
-                        <span
-                          className="flex h-8 w-8 items-center justify-center rounded-md text-xs font-bold text-white"
-                          style={{ backgroundColor: activeTeam?.primaryColor ?? '#1E3A8A' }}
-                        >
-                          {activeTeam?.shortCode}
-                        </span>
+                        {activeTeam?.logoUrl ? (
+                          <img
+                            src={activeTeam.logoUrl}
+                            alt={activeTeam.shortCode}
+                            referrerPolicy="no-referrer"
+                            className="h-8 w-8 rounded-md object-cover border border-slate-700"
+                          />
+                        ) : (
+                          <span
+                            className="flex h-8 w-8 items-center justify-center rounded-md text-xs font-bold text-white"
+                            style={{ backgroundColor: activeTeam?.primaryColor ?? '#1E3A8A' }}
+                          >
+                            {activeTeam?.shortCode}
+                          </span>
+                        )}
                         <div>
                           <div className="text-sm font-semibold text-slate-100">
                             Bidding As: {activeTeam?.name}
                           </div>
                           <div className="text-xs text-slate-400 tabular-nums">
-                            Purse {activeTeamSnapshot?.remainingBudget ?? 0} / {TEAM_TOTAL_BUDGET} PTS ·
-                            Squad {activeTeamSnapshot?.playerIds.length ?? 0} / {MIN_SQUAD_QUOTA} min (max{' '}
+                            Purse {activeTeamSnapshot?.remainingBudget ?? 0} /{' '}
+                            {activeTeam?.totalBudget ?? TEAM_TOTAL_BUDGET} PTS · Squad{' '}
+                            {activeTeamSnapshot?.playerIds.length ?? 0} / {MIN_SQUAD_QUOTA} min (max{' '}
                             {MAX_SQUAD_QUOTA})
                           </div>
                         </div>
@@ -488,7 +470,6 @@ export function AuctionFloor({
                       </div>
                     </div>
 
-                    {/* Quick Increment Buttons + Custom Bid */}
                     <div className="flex flex-wrap items-center gap-3">
                       {quickAmounts.map((q) => {
                         const check = validateBidClient(effectiveTeamId, q.amount, state);
@@ -553,14 +534,12 @@ export function AuctionFloor({
                       </form>
                     </div>
 
-                    {/* Instant Inline Validation Feedback */}
                     {customValidation && !customValidation.valid && (
                       <div className="text-xs font-medium text-red-400">
                         {customValidation.reason}
                       </div>
                     )}
 
-                    {/* Auctioneer Hammer & Clock Controls */}
                     {deskMode.kind === 'auctioneer' && (
                       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4">
                         <div className="flex flex-wrap items-center gap-2">
@@ -642,11 +621,11 @@ export function AuctionFloor({
             <section className="rounded-xl border border-slate-800 bg-[#111827] p-8 text-center">
               <UserCheck className="mx-auto h-10 w-10 text-emerald-400" />
               <h2 className="mt-3 font-display text-2xl font-bold text-white">
-                All 115 Auction Lots Processed
+                All {state.auctionPoolIds.length} Auction Lots Processed
               </h2>
               <p className="mt-2 text-sm text-slate-400">
-                {soldCount} players drafted across 20 teams. {unsoldCount} players remain in the
-                unsold pool.
+                {soldCount} players drafted across {teams.length} teams. {unsoldCount} players
+                remain in the unsold pool.
               </p>
               {unsoldCount > 0 && (
                 <button
@@ -661,7 +640,7 @@ export function AuctionFloor({
             </section>
           )}
 
-          {/* 20-Team Quick Bid Paddle Matrix (Available in Auctioneer Mode) */}
+          {/* 20-Team Quick Bid Paddle Matrix */}
           {deskMode.kind === 'auctioneer' && (
             <section className="rounded-xl border border-slate-800 bg-[#111827] p-5">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -672,9 +651,9 @@ export function AuctionFloor({
                   <p className="text-xs text-slate-400">
                     Click any franchise paddle to place an instant{' '}
                     {state.currentBid === 0
-                      ? `${PLAYER_BASE_POINTS} PTS opening`
+                      ? `${minBasePoints} PTS opening`
                       : `+${selectedStep} PTS (${state.currentBid + selectedStep} PTS)`}{' '}
-                    bid, or select them above.
+                    bid.
                   </p>
                 </div>
                 <div className="flex items-center gap-1 rounded-lg bg-[#0B1120] p-1">
@@ -696,10 +675,10 @@ export function AuctionFloor({
               </div>
 
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 md:grid-cols-5">
-                {VPL_TEAMS.map((team) => {
+                {teams.map((team) => {
                   const snap = state.teamBudgets[team.id];
                   const targetBid =
-                    state.currentBid === 0 ? PLAYER_BASE_POINTS : state.currentBid + selectedStep;
+                    state.currentBid === 0 ? minBasePoints : state.currentBid + selectedStep;
                   const validation = validateBidClient(team.id, targetBid, state);
                   const isLeading = state.highestBidderTeamId === team.id;
                   const isSelected = activePaddleTeamId === team.id;
@@ -715,7 +694,10 @@ export function AuctionFloor({
                       }
                       onClick={() => {
                         setActivePaddleTeamId(team.id);
-                        if (validation.valid && (state.lotStatus === 'idle' || state.lotStatus === 'live')) {
+                        if (
+                          validation.valid &&
+                          (state.lotStatus === 'idle' || state.lotStatus === 'live')
+                        ) {
                           onSend({
                             type: 'bid:place',
                             teamId: team.id,
@@ -734,12 +716,21 @@ export function AuctionFloor({
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <span
-                          className="rounded px-1.5 py-0.5 text-[11px] font-bold text-white"
-                          style={{ backgroundColor: team.primaryColor }}
-                        >
-                          {team.shortCode}
-                        </span>
+                        {team.logoUrl ? (
+                          <img
+                            src={team.logoUrl}
+                            alt={team.shortCode}
+                            referrerPolicy="no-referrer"
+                            className="h-5 w-5 rounded object-cover"
+                          />
+                        ) : (
+                          <span
+                            className="rounded px-1.5 py-0.5 text-[11px] font-bold text-white"
+                            style={{ backgroundColor: team.primaryColor }}
+                          >
+                            {team.shortCode}
+                          </span>
+                        )}
                         <span className="font-mono text-[11px] text-slate-400 tabular-nums">
                           {snap?.playerIds.length ?? 0}/{MIN_SQUAD_QUOTA}
                         </span>
@@ -758,9 +749,8 @@ export function AuctionFloor({
           )}
         </div>
 
-        {/* Right 4 cols: Live Bid Log + Upcoming Shortlisted Lots */}
+        {/* Right 4 cols */}
         <aside className="space-y-6 lg:col-span-4">
-          {/* Current Lot Bid Trail */}
           <section className="rounded-xl border border-slate-800 bg-[#111827] p-5">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h2 className="text-sm font-semibold text-slate-100">Current Lot Bid Trail</h2>
@@ -770,7 +760,7 @@ export function AuctionFloor({
             </div>
             {state.bidHistory.length === 0 ? (
               <p className="py-6 text-center text-xs text-slate-500">
-                No bids placed yet on this lot. Opening bid starts at {PLAYER_BASE_POINTS} PTS.
+                No bids placed yet on this lot. Opening bid starts at {minBasePoints} PTS.
               </p>
             ) : (
               <ul className="divide-y divide-slate-800/80 max-h-60 overflow-y-auto">
@@ -778,12 +768,9 @@ export function AuctionFloor({
                   .slice()
                   .reverse()
                   .map((b, idx) => {
-                    const t = VPL_TEAM_MAP[b.teamId];
+                    const t = teamMap[b.teamId];
                     return (
-                      <li
-                        key={b.id}
-                        className="flex items-center justify-between py-2.5 text-sm"
-                      >
+                      <li key={b.id} className="flex items-center justify-between py-2.5 text-sm">
                         <div className="flex items-center gap-2.5">
                           <span
                             className="flex h-6 w-6 items-center justify-center rounded text-[10px] font-bold text-white"
@@ -805,13 +792,10 @@ export function AuctionFloor({
             )}
           </section>
 
-          {/* Up Next in 115-Player Auction Queue */}
           <section className="rounded-xl border border-slate-800 bg-[#111827] p-5">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h2 className="text-sm font-semibold text-slate-100">Up Next in Auction Pool</h2>
-              <span className="text-xs text-slate-400 tabular-nums">
-                {pendingCount} pending
-              </span>
+              <span className="text-xs text-slate-400 tabular-nums">{pendingCount} pending</span>
             </div>
             {upcomingLots.length === 0 ? (
               <p className="py-5 text-center text-xs text-slate-500">
@@ -820,22 +804,19 @@ export function AuctionFloor({
             ) : (
               <ul className="divide-y divide-slate-800/80">
                 {upcomingLots.map(({ index, playerId }) => {
-                  const p = VPL_PLAYER_MAP[playerId];
+                  const p = playersMap[playerId];
                   if (!p) return null;
                   return (
-                    <li
-                      key={playerId}
-                      className="flex items-center justify-between gap-3 py-2.5"
-                    >
+                    <li key={playerId} className="flex items-center justify-between gap-3 py-2.5">
                       <div className="min-w-0">
                         <div className="truncate text-sm font-medium text-slate-200">
                           <span className="mr-1.5 font-mono text-xs text-slate-500">
-                            #{index + 1}
+                            {p.serialNumber || `#${index + 1}`}
                           </span>
                           {p.name}
                         </div>
                         <div className="text-xs text-slate-400">
-                          {p.role} · {p.tier} · Base {p.basePoints} PTS
+                          {teamMap[p.homeTeamId]?.name ?? p.homeTeamId} · {p.role}
                         </div>
                       </div>
                       {deskMode.kind === 'auctioneer' && (
@@ -854,7 +835,6 @@ export function AuctionFloor({
             )}
           </section>
 
-          {/* Live Room Activity Feed */}
           <section className="rounded-xl border border-slate-800 bg-[#111827] p-5">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h2 className="text-sm font-semibold text-slate-100">Auction Room Activity</h2>

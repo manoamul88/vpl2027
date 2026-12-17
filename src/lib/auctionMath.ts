@@ -1,13 +1,21 @@
-import type { AuctionState, PlayerRole, TeamAuctionSnapshot } from '../shared/types.ts';
-import { PLAYER_BASE_POINTS, TEAM_TOTAL_BUDGET, VPL_TEAM_MAP } from '../shared/vplData.ts';
+import type { AuctionState, PlayerRole, TeamAuctionSnapshot, VplPlayer } from '../shared/types.ts';
+import { PLAYER_BASE_POINTS, TEAM_TOTAL_BUDGET } from '../shared/vplData.ts';
+import { buildTeamMap, getPlayersMap } from '../shared/stateHelpers.ts';
 
 export const MIN_SQUAD_QUOTA = 5;
 export const MAX_SQUAD_QUOTA = 8;
 
-export const VPL_CREST_IMAGE = '/src/assets/images/vpl_league_crest_1797479763575.jpg';
+export const VPL_CREST_IMAGE =
+  '/assets/aistudio/WhatsApp_Image_2026-12-17_at_17.52.08_b41667ec.jpeg';
 
-export function getPlayerPortrait(role: PlayerRole): string {
-  switch (role) {
+export function getPlayerPortrait(roleOrPlayer: PlayerRole | VplPlayer): string {
+  if (typeof roleOrPlayer !== 'string') {
+    if (roleOrPlayer.photoUrl) {
+      return roleOrPlayer.photoUrl;
+    }
+    return getPlayerPortrait(roleOrPlayer.role);
+  }
+  switch (roleOrPlayer) {
     case 'Bowler':
       return '/src/assets/images/player_portrait_bowler_1797479766259.jpg';
     case 'All-Rounder':
@@ -48,7 +56,10 @@ export function validateBidClient(
   amount: number,
   state: AuctionState
 ): BidValidationResult {
-  if (!state.currentPlayerId) {
+  const playersMap = getPlayersMap(state);
+  const teamMap = buildTeamMap(state);
+
+  if (!state.currentPlayerId || !playersMap[state.currentPlayerId]) {
     return { valid: false, reason: 'No player currently on the block.' };
   }
   if (state.lotStatus !== 'idle' && state.lotStatus !== 'live') {
@@ -58,7 +69,7 @@ export function validateBidClient(
     return { valid: false, reason: 'Player has already been sold.' };
   }
 
-  const team = VPL_TEAM_MAP[teamId];
+  const team = teamMap[teamId];
   const snapshot = state.teamBudgets[teamId];
   if (!team || !snapshot) {
     return { valid: false, reason: 'Select a valid franchise team.' };
@@ -80,11 +91,12 @@ export function validateBidClient(
     return { valid: false, reason: 'Enter a valid numeric bid.' };
   }
 
+  const minBase = playersMap[state.currentPlayerId]?.basePoints ?? PLAYER_BASE_POINTS;
   if (state.currentBid === 0) {
-    if (numericAmount < PLAYER_BASE_POINTS) {
+    if (numericAmount < minBase) {
       return {
         valid: false,
-        reason: `Minimum base point is ${PLAYER_BASE_POINTS} PTS.`,
+        reason: `Minimum base point is ${minBase} PTS.`,
       };
     }
   } else if (numericAmount < state.currentBid + 5) {
@@ -97,7 +109,7 @@ export function validateBidClient(
   if (numericAmount > snapshot.remainingBudget) {
     return {
       valid: false,
-      reason: `Exceeds ${team.shortCode} remaining purse (${snapshot.remainingBudget} / ${TEAM_TOTAL_BUDGET} PTS).`,
+      reason: `Exceeds ${team.shortCode} remaining purse (${snapshot.remainingBudget} / ${team.totalBudget ?? TEAM_TOTAL_BUDGET} PTS).`,
     };
   }
 

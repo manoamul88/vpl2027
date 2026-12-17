@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { RotateCcw, Shield, Users, X } from 'lucide-react';
+import { LogOut, RotateCcw, Shield, Users, X } from 'lucide-react';
 import type { AuctionState } from '../shared/types.ts';
-import { VPL_TEAMS } from '../shared/vplData.ts';
+import { getTeamsList } from '../shared/stateHelpers.ts';
 
 export type DeskMode =
   | { kind: 'auctioneer' }
@@ -10,23 +10,29 @@ export type DeskMode =
 interface DeskModalProps {
   open: boolean;
   deskMode: DeskMode;
+  adminUsername: string;
   state: AuctionState;
   onSelectDesk: (mode: DeskMode) => void;
   onResetAuction: () => void;
+  onLogout: () => void;
   onClose: () => void;
 }
 
 export function DeskModal({
   open,
   deskMode,
+  adminUsername,
   state,
   onSelectDesk,
   onResetAuction,
+  onLogout,
   onClose,
 }: DeskModalProps) {
   const [confirmReset, setConfirmReset] = useState(false);
 
   if (!open) return null;
+
+  const teams = getTeamsList(state);
 
   return (
     <div
@@ -35,14 +41,14 @@ export function DeskModal({
       aria-modal="true"
       aria-labelledby="desk-modal-title"
     >
-      <div className="w-full max-w-2xl rounded-xl border border-slate-800 bg-[#111827] shadow-2xl">
+      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-800 bg-[#111827] shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
           <div>
             <h2 id="desk-modal-title" className="text-lg font-semibold text-slate-100">
               Auction Desk &amp; Session Controls
             </h2>
             <p className="mt-0.5 text-sm text-slate-400">
-              Operate as Master Auctioneer or lock this terminal to one of the 20 franchises.
+              Operate as Admin &amp; Auctioneer or lock this terminal to one of the 20 franchises.
             </p>
           </div>
           <button
@@ -57,7 +63,9 @@ export function DeskModal({
 
         <div className="space-y-6 p-6">
           <div>
-            <div className="mb-2.5 text-xs font-medium text-slate-400">Master Operator</div>
+            <div className="mb-2.5 text-xs font-medium text-slate-400">
+              Admin &amp; Master Operator
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -73,9 +81,9 @@ export function DeskModal({
               <div className="flex items-center gap-3">
                 <Shield className="h-5 w-5 text-amber-400" />
                 <div>
-                  <div className="text-sm font-semibold">Auctioneer Master Console</div>
+                  <div className="text-sm font-semibold">Admin &amp; Auctioneer Console</div>
                   <div className="text-xs text-slate-400">
-                    Full hammer controls, lot timer, undo bid, and multi-team bidding floor
+                    Full add/edit/remove player access, photo &amp; Excel upload, and hammer controls
                   </div>
                 </div>
               </div>
@@ -87,11 +95,11 @@ export function DeskModal({
 
           <div>
             <div className="mb-2.5 flex items-center justify-between text-xs font-medium text-slate-400">
-              <span>Franchise Bidder Terminal (20 Teams)</span>
+              <span>Franchise Bidder Terminal ({teams.length} Teams)</span>
               <span className="tabular-nums">1000 PTS Starting Purse</span>
             </div>
             <div className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
-              {VPL_TEAMS.map((team) => {
+              {teams.map((team) => {
                 const snap = state.teamBudgets[team.id];
                 const isSelected = deskMode.kind === 'team' && deskMode.teamId === team.id;
                 return (
@@ -109,18 +117,28 @@ export function DeskModal({
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-bold text-white"
-                        style={{ backgroundColor: team.primaryColor }}
-                      >
-                        {team.shortCode}
-                      </span>
+                      {team.logoUrl ? (
+                        <img
+                          src={team.logoUrl}
+                          alt={team.shortCode}
+                          referrerPolicy="no-referrer"
+                          className="h-7 w-7 shrink-0 rounded-md object-cover border border-slate-700"
+                        />
+                      ) : (
+                        <span
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-bold text-white"
+                          style={{ backgroundColor: team.primaryColor }}
+                        >
+                          {team.shortCode}
+                        </span>
+                      )}
                       <div className="min-w-0">
                         <div className="truncate text-sm font-medium text-slate-100">
                           {team.name}
                         </div>
                         <div className="text-xs text-slate-400 tabular-nums">
-                          {snap?.remainingBudget ?? 1000} PTS · {snap?.playerIds.length ?? 0} drafted
+                          {snap?.remainingBudget ?? team.totalBudget} PTS ·{' '}
+                          {snap?.playerIds.length ?? 0} drafted
                         </div>
                       </div>
                     </div>
@@ -137,7 +155,7 @@ export function DeskModal({
                 <div>
                   <div className="text-sm font-medium text-slate-200">Reset Auction Room</div>
                   <div className="text-xs text-slate-400">
-                    Restore all 20 teams to 1000 PTS and reset all 115 auction lots.
+                    Restore all 20 teams, 640 default players, and reset all 115 auction lots.
                   </div>
                 </div>
                 <button
@@ -152,7 +170,8 @@ export function DeskModal({
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-500/40 bg-red-950/30 px-4 py-3">
                 <div className="text-xs text-red-200">
-                  Confirm full reset? All drafted squads and bid history will be cleared.
+                  Confirm full reset? All drafted squads, custom edits, and bid history will be
+                  restored to default.
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -176,6 +195,25 @@ export function DeskModal({
                 </div>
               </div>
             )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-800 pt-4">
+            <div>
+              <div className="text-sm font-medium text-slate-200">
+                Administrator Session ({adminUsername})
+              </div>
+              <div className="text-xs text-slate-400">
+                Lock this console and return to the VPL admin login page.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-amber-500 hover:text-amber-300 whitespace-nowrap shrink-0"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Sign Out
+            </button>
           </div>
         </div>
       </div>
