@@ -48,7 +48,7 @@ export function DeskModal({
               Auction Desk &amp; Session Controls
             </h2>
             <p className="mt-0.5 text-sm text-slate-400">
-              Operate as Admin &amp; Auctioneer or lock this terminal to one of the 20 franchises.
+              Operate as Admin &amp; Auctioneer or lock this terminal to one of the {teams.length} franchises.
             </p>
           </div>
           <button
@@ -155,7 +155,7 @@ export function DeskModal({
                 <div>
                   <div className="text-sm font-medium text-slate-200">Reset Auction Room</div>
                   <div className="text-xs text-slate-400">
-                    Restore all 20 teams, 640 default players, and reset all 115 auction lots.
+                    Restore all default VPL teams, player squads, and reset all auction lots.
                   </div>
                 </div>
                 <button

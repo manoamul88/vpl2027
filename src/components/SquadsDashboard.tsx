@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pencil, Plus, Search, Trash2, UserPlus } from 'lucide-react';
+import { FolderSync, Pencil, Plus, Search, Trash2, UserPlus } from 'lucide-react';
 import type { AuctionState, PlayerRole, VplPlayer, VplTeam } from '../shared/types.ts';
 import { AUCTION_POOL_TARGET, PLAYER_BASE_POINTS, TEAM_TOTAL_BUDGET } from '../shared/vplData.ts';
 import {
@@ -28,6 +28,7 @@ interface SquadsDashboardProps {
   onEditPlayer: (player: VplPlayer) => void;
   onAddPlayerToTeam: (teamId: string) => void;
   onOpenExcelImport: (teamId: string) => void;
+  onOpenGoogleSheets: (teamId: string) => void;
 }
 
 type SortKey = 'budget-desc' | 'drafted-desc' | 'name-asc';
@@ -42,6 +43,7 @@ export function SquadsDashboard({
   onEditPlayer,
   onAddPlayerToTeam,
   onOpenExcelImport,
+  onOpenGoogleSheets,
 }: SquadsDashboardProps) {
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('budget-desc');
@@ -140,6 +142,18 @@ export function SquadsDashboard({
     setSelectedRosterIds(new Set());
     setConfirmClearClub(false);
   }, [activeTeam.id]);
+
+  useEffect(() => {
+    setSelectedRosterIds((prev) => {
+      if (prev.size === 0) return prev;
+      const liveIds = new Set(activeRoster.map((r) => r.player.id));
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (liveIds.has(id)) next.add(id);
+      }
+      return next.size === prev.size ? prev : next;
+    });
+  }, [activeRoster]);
 
   const undraftedAvailable = useMemo(() => {
     return playersList
@@ -510,6 +524,14 @@ export function SquadsDashboard({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0B1120] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500 hover:text-emerald-300"
                 >
                   Upload Excel Roster
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenGoogleSheets(activeTeam.id)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0B1120] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500 hover:text-sky-300"
+                >
+                  <FolderSync className="h-3.5 w-3.5" />
+                  Google Sheets Sync
                 </button>
                 <button
                   type="button"

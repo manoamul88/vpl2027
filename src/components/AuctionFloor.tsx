@@ -646,7 +646,7 @@ export function AuctionFloor({
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-semibold text-slate-100">
-                    20-Franchise Live Bidding Paddles
+                    {teams.length}-Franchise Live Bidding Paddles
                   </h2>
                   <p className="text-xs text-slate-400">
                     Click any franchise paddle to place an instant{' '}

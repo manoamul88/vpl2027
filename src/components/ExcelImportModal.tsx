@@ -110,7 +110,7 @@ export function ExcelImportModal({
   onImported,
 }: ExcelImportModalProps) {
   const [targetTeamMode, setTargetTeamMode] = useState<'column' | string>('column');
-  const [importMode, setImportMode] = useState<'append' | 'replaceTeam'>('append');
+  const [importMode, setImportMode] = useState<'append' | 'replaceTeam' | 'replaceAllTeams'>('append');
   const [sendToPool, setSendToPool] = useState(false);
   const [fileName, setFileName] = useState<string>('');
   const [rawRows, setRawRows] = useState<Record<string, unknown>[]>([]);
@@ -167,31 +167,42 @@ export function ExcelImportModal({
         'Club',
       ]);
       const matchedTeam = resolveTeam(rawTeamVal);
+      const rawTeamText = String(rawTeamVal ?? '').trim();
 
       const role = normalizeRole(
         pickCol(row, ['Playing Role', 'Role', 'Category', 'Position'])
       );
 
-      const valid = Boolean(name && matchedTeam.id);
+      const hasTeamForMode =
+        importMode === 'replaceAllTeams'
+          ? Boolean(matchedTeam.label || rawTeamText)
+          : Boolean(matchedTeam.id);
+
+      const valid = Boolean(name && hasTeamForMode);
       const issue = !name
         ? 'Missing Player Name'
-        : !matchedTeam.id
-          ? `Unrecognized Home Team "${String(rawTeamVal ?? '')}"`
+        : !hasTeamForMode
+          ? importMode === 'replaceAllTeams'
+            ? 'Missing Home Team Name'
+            : `Unrecognized Home Team "${rawTeamText}"`
           : undefined;
 
       return {
         rowNum: idx + 1,
         serialNumber,
         name,
-        rawTeam: matchedTeam.label || String(rawTeamVal ?? '—'),
+        rawTeam:
+          targetTeamMode !== 'column'
+            ? matchedTeam.label
+            : rawTeamText || matchedTeam.label || '—',
         homeTeamId: matchedTeam.id,
         role,
-        addToAuctionPool: sendToPool,
+        addToAuctionPool: sendToPool || importMode === 'replaceAllTeams',
         valid,
         issue,
       };
     });
-  }, [rawRows, targetTeamMode, sendToPool, teams]);
+  }, [rawRows, targetTeamMode, importMode, sendToPool, teams]);
 
   if (!open) return null;
 
@@ -269,6 +280,7 @@ export function ExcelImportModal({
             serialNumber: r.serialNumber,
             name: r.name,
             homeTeamId: r.homeTeamId,
+            teamName: r.rawTeam,
             role: r.role,
             basePoints: PLAYER_BASE_POINTS,
             addToAuctionPool: r.addToAuctionPool,
@@ -351,11 +363,18 @@ export function ExcelImportModal({
               <label className="mb-1 block text-xs font-medium text-slate-300">Import Mode</label>
               <select
                 value={importMode}
-                onChange={(e) => setImportMode(e.target.value as 'append' | 'replaceTeam')}
+                onChange={(e) =>
+                  setImportMode(
+                    e.target.value as 'append' | 'replaceTeam' | 'replaceAllTeams'
+                  )
+                }
                 className="w-full rounded-lg border border-slate-700 bg-[#111827] px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
               >
                 <option value="append">Append to existing players</option>
                 <option value="replaceTeam">Replace non-drafted players in team(s)</option>
+                <option value="replaceAllTeams">
+                  Replace ALL teams &amp; players from this sheet
+                </option>
               </select>
             </div>
 

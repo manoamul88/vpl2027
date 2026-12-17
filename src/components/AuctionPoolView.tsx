@@ -147,9 +147,6 @@ export function AuctionPoolView({
                 <th className="px-3 py-3 font-medium">Player</th>
                 <th className="px-3 py-3 font-medium">Role &amp; Tier</th>
                 <th className="px-3 py-3 font-medium">Home Club</th>
-                <th className="px-3 py-3 text-right font-medium">Runs / SR</th>
-                <th className="px-3 py-3 text-right font-medium">Wkts / Econ</th>
-                <th className="px-3 py-3 text-right font-medium">Index</th>
                 <th className="px-3 py-3 text-right font-medium">Auction Status</th>
                 {deskMode.kind === 'auctioneer' && (
                   <th className="px-3 py-3 text-right font-medium">Admin</th>
@@ -190,16 +187,6 @@ export function AuctionPoolView({
                     </td>
                     <td className="px-3 py-3 text-xs text-slate-400">
                       {homeTeam?.shortCode} · {homeTeam?.name}
-                    </td>
-                    <td className="px-3 py-3 text-right font-mono text-xs text-slate-200 tabular-nums">
-                      {player.stats.runs} · {player.stats.strikeRate}
-                    </td>
-                    <td className="px-3 py-3 text-right font-mono text-xs text-slate-200 tabular-nums">
-                      {player.stats.wickets} ·{' '}
-                      {player.stats.economy > 0 ? player.stats.economy : '—'}
-                    </td>
-                    <td className="px-3 py-3 text-right font-mono text-xs font-semibold text-amber-400 tabular-nums">
-                      {player.stats.scoutingIndex}
                     </td>
                     <td className="px-3 py-3 text-right text-xs tabular-nums">
                       {sale && buyer ? (

@@ -5,10 +5,12 @@ import { AuctionPoolView } from './components/AuctionPoolView.tsx';
 import { BroadcastStage } from './components/BroadcastStage.tsx';
 import { DeskModal, type DeskMode } from './components/DeskModal.tsx';
 import { ExcelImportModal } from './components/ExcelImportModal.tsx';
+import { GoogleSheetsModal } from './components/GoogleSheetsModal.tsx';
 import { PlayerEditorModal } from './components/PlayerEditorModal.tsx';
 import { RegistryView } from './components/RegistryView.tsx';
 import { SquadsDashboard } from './components/SquadsDashboard.tsx';
 import { TeamEditorModal } from './components/TeamEditorModal.tsx';
+import { ViewerDashboard } from './components/ViewerDashboard.tsx';
 import { useAuctionSocket } from './hooks/useAuctionSocket.ts';
 import { VPL_CREST_IMAGE } from './lib/auctionMath.ts';
 import {
@@ -17,7 +19,7 @@ import {
   setOnUnauthorizedHandler,
 } from './lib/authSession.ts';
 import { buildTeamMap, getPlayersList, getTeamsList } from './shared/stateHelpers.ts';
-import type { VplPlayer, VplTeam } from './shared/types.ts';
+import type { UserSessionRole, VplPlayer, VplTeam } from './shared/types.ts';
 
 type ActiveTab = 'auction' | 'squads' | 'pool' | 'registry' | 'broadcast';
 
@@ -26,6 +28,7 @@ export default function App() {
   const [authMode, setAuthMode] = useState<'login' | 'setup'>('login');
   const [authToken, setAuthTokenState] = useState<string | null>(null);
   const [adminUsername, setAdminUsername] = useState<string>('admin');
+  const [sessionRole, setSessionRole] = useState<UserSessionRole>('viewer');
 
   const refreshAuthStatus = useCallback(async () => {
     try {
@@ -46,7 +49,9 @@ export default function App() {
   const clearSession = useCallback(() => {
     setAuthToken(null);
     setAuthTokenState(null);
+    setSessionRole('viewer');
     setDeskModalOpen(false);
+    setGoogleSheetsModalOpen(false);
     setAuthMode('login');
   }, []);
 
@@ -56,10 +61,11 @@ export default function App() {
     return () => setOnUnauthorizedHandler(null);
   }, [clearSession, refreshAuthStatus]);
 
-  function handleAuthenticated(token: string, username: string) {
+  function handleAuthenticated(token: string, username: string, role: UserSessionRole) {
     setAuthToken(token);
     setAuthTokenState(token);
     setAdminUsername(username);
+    setSessionRole(role);
     setAuthMode('login');
   }
 
@@ -80,6 +86,7 @@ export default function App() {
     errorMessage,
     clearError,
     sendMessage,
+    refreshState,
   } = useAuctionSocket(authToken, clearSession);
 
   const isStandaloneScreen =
@@ -105,10 +112,23 @@ export default function App() {
   const [excelModalOpen, setExcelModalOpen] = useState(false);
   const [excelDefaultTeamId, setExcelDefaultTeamId] = useState<string>('t01');
 
+  const [googleSheetsModalOpen, setGoogleSheetsModalOpen] = useState(false);
+  const [googleSheetsDefaultTeamId, setGoogleSheetsDefaultTeamId] = useState<string>('t01');
+
   const teams = getTeamsList(state);
   const teamMap = buildTeamMap(state);
-  const totalPlayersCount = state ? getPlayersList(state).length : 640;
-  const poolCount = state ? state.auctionPoolIds.length : 115;
+  const totalPlayersCount = state ? getPlayersList(state).length : 257;
+  const poolCount = state ? state.auctionPoolIds.length : 257;
+
+  useEffect(() => {
+    if (!state || state.teams.length === 0) return;
+    if (!teamMap[inspectedTeamId]) {
+      setInspectedTeamId(state.teams[0].id);
+    }
+    if (deskMode.kind === 'team' && !teamMap[deskMode.teamId]) {
+      setDeskMode({ kind: 'auctioneer' });
+    }
+  }, [state, teamMap, inspectedTeamId, deskMode]);
 
   const primaryActionLabel =
     deskMode.kind === 'auctioneer'
@@ -137,6 +157,11 @@ export default function App() {
     setExcelModalOpen(true);
   }
 
+  function openGoogleSheets(teamId: string) {
+    setGoogleSheetsDefaultTeamId(teamId);
+    setGoogleSheetsModalOpen(true);
+  }
+
   if (checkingAuth) {
     return (
       <div
@@ -150,6 +175,18 @@ export default function App() {
 
   if (!authToken) {
     return <AdminLoginPage mode={authMode} onAuthenticated={handleAuthenticated} />;
+  }
+
+  if (sessionRole === 'viewer') {
+    return (
+      <ViewerDashboard
+        state={state}
+        viewerUsername={adminUsername}
+        connectionStatus={connectionStatus}
+        clockOffsetMs={clockOffsetMs}
+        onLogout={handleLogout}
+      />
+    );
   }
 
   if (activeTab === 'broadcast' || isStandaloneScreen) {
@@ -314,6 +351,7 @@ export default function App() {
                 onEditPlayer={openEditPlayer}
                 onAddPlayerToTeam={openAddPlayer}
                 onOpenExcelImport={openExcelImport}
+                onOpenGoogleSheets={openGoogleSheets}
               />
             )}
 
@@ -336,6 +374,7 @@ export default function App() {
                 onEditPlayer={openEditPlayer}
                 onEditTeam={openEditTeam}
                 onOpenExcelImport={openExcelImport}
+                onOpenGoogleSheets={openGoogleSheets}
               />
             )}
           </>
@@ -361,14 +400,18 @@ export default function App() {
             defaultTeamId={playerDefaultTeamId}
             teams={teams}
             onClose={() => setPlayerModalOpen(false)}
-            onSaved={() => {}}
+            onSaved={() => {
+              void refreshState();
+            }}
           />
 
           <TeamEditorModal
             open={teamModalOpen}
             team={editingTeam}
             onClose={() => setTeamModalOpen(false)}
-            onSaved={() => {}}
+            onSaved={() => {
+              void refreshState();
+            }}
           />
 
           <ExcelImportModal
@@ -376,7 +419,17 @@ export default function App() {
             teams={teams}
             defaultTeamId={excelDefaultTeamId}
             onClose={() => setExcelModalOpen(false)}
-            onImported={() => {}}
+            onImported={() => {
+              void refreshState();
+            }}
+          />
+
+          <GoogleSheetsModal
+            open={googleSheetsModalOpen}
+            state={state}
+            teams={teams}
+            defaultTeamId={googleSheetsDefaultTeamId}
+            onClose={() => setGoogleSheetsModalOpen(false)}
           />
         </>
       )}

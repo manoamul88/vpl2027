@@ -187,7 +187,7 @@ export function BroadcastStage({
             {(
               [
                 { id: 'lot', label: 'Live Lot' },
-                { id: 'standings', label: '20 Teams Board' },
+                { id: 'standings', label: `${teams.length} Teams Board` },
                 { id: 'signings', label: 'Top Signings' },
               ] as const
             ).map((tab) => (

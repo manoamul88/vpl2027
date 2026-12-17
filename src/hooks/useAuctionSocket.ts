@@ -23,6 +23,20 @@ export function useAuctionSocket(authToken: string | null, onUnauthorized?: () =
     }
   }, []);
 
+  const refreshState = useCallback(async () => {
+    if (!authToken || !mountedRef.current) return;
+    try {
+      const resp = await authFetch('/api/state', { cache: 'no-store' });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as AuctionState | null;
+      if (mountedRef.current && data) {
+        applyIncomingState(data);
+      }
+    } catch {
+      // WebSocket or retry handles transient network blips
+    }
+  }, [authToken, applyIncomingState]);
+
   useEffect(() => {
     mountedRef.current = true;
 
@@ -40,19 +54,26 @@ export function useAuctionSocket(authToken: string | null, onUnauthorized?: () =
     }
 
     // Hydrate immediately via authenticated HTTP while WebSocket handshakes
-    authFetch('/api/state')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: AuctionState | null) => {
-        if (mountedRef.current && data) {
-          applyIncomingState(data);
-        }
-      })
-      .catch(() => {
-        // WebSocket will still hydrate
-      });
+    void refreshState();
+
+    function scheduleReconnect(delayMs = 1000) {
+      if (!mountedRef.current) return;
+      if (reconnectTimerRef.current !== null) {
+        clearTimeout(reconnectTimerRef.current);
+      }
+      reconnectTimerRef.current = window.setTimeout(() => {
+        reconnectTimerRef.current = null;
+        connect();
+      }, delayMs);
+    }
 
     function connect() {
       if (!mountedRef.current || !authToken) return;
+      const existing = wsRef.current;
+      if (existing && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) {
+        return;
+      }
+
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${protocol}//${window.location.host}/ws`;
       const socket = new WebSocket(wsUrl);
@@ -87,12 +108,15 @@ export function useAuctionSocket(authToken: string | null, onUnauthorized?: () =
 
       socket.onclose = (ev) => {
         if (!mountedRef.current) return;
+        if (wsRef.current === socket) {
+          wsRef.current = null;
+        }
         if (ev.code === 4001) {
           onUnauthorizedRef.current?.();
           return;
         }
         setConnectionStatus('reconnecting');
-        reconnectTimerRef.current = window.setTimeout(connect, 1500);
+        scheduleReconnect(1000);
       };
 
       socket.onerror = () => {
@@ -102,14 +126,53 @@ export function useAuctionSocket(authToken: string | null, onUnauthorized?: () =
 
     connect();
 
+    // Immediately reconcile state & ensure live WebSocket on tab focus, wake-up, reconnect, or admin REST mutation
+    const handleReconcile = () => {
+      if (!mountedRef.current) return;
+      void refreshState();
+      if (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED) {
+        connect();
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleReconcile();
+      }
+    };
+
+    const handleStateDirty = () => {
+      void refreshState();
+    };
+
+    window.addEventListener('focus', handleReconcile);
+    window.addEventListener('online', handleReconcile);
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('vpl:state-dirty', handleStateDirty);
+
+    // Light safety poll ONLY while WebSocket is disconnected/reconnecting
+    const fallbackPollId = window.setInterval(() => {
+      if (!mountedRef.current) return;
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        void refreshState();
+      }
+    }, 2000);
+
     return () => {
       mountedRef.current = false;
+      window.removeEventListener('focus', handleReconcile);
+      window.removeEventListener('online', handleReconcile);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('vpl:state-dirty', handleStateDirty);
+      window.clearInterval(fallbackPollId);
       if (reconnectTimerRef.current !== null) {
         clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
       }
       wsRef.current?.close();
+      wsRef.current = null;
     };
-  }, [authToken, applyIncomingState]);
+  }, [authToken, applyIncomingState, refreshState]);
 
   const sendMessage = useCallback((msg: ClientWsMessage) => {
     const socket = wsRef.current;
@@ -130,5 +193,6 @@ export function useAuctionSocket(authToken: string | null, onUnauthorized?: () =
     errorMessage,
     clearError,
     sendMessage,
+    refreshState,
   };
 }

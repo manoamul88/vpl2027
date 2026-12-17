@@ -26,5 +26,10 @@ export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}
   if (response.status === 401 && unauthorizedHandler) {
     unauthorizedHandler();
   }
+  const method = (init.method ?? 'GET').toUpperCase();
+  const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+  if (response.ok && method !== 'GET' && url.includes('/api/admin/')) {
+    window.dispatchEvent(new Event('vpl:state-dirty'));
+  }
   return response;
 }

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   FileSpreadsheet,
+  FolderSync,
   Pencil,
   Plus,
   Search,
@@ -27,6 +28,7 @@ interface RegistryViewProps {
   onEditPlayer: (player: VplPlayer) => void;
   onEditTeam: (team: VplTeam) => void;
   onOpenExcelImport: (teamId: string) => void;
+  onOpenGoogleSheets: (teamId: string) => void;
 }
 
 export function RegistryView({
@@ -37,6 +39,7 @@ export function RegistryView({
   onEditPlayer,
   onEditTeam,
   onOpenExcelImport,
+  onOpenGoogleSheets,
 }: RegistryViewProps) {
   const [selectedTeamId, setSelectedTeamId] = useState<string>('t01');
   const [search, setSearch] = useState('');
@@ -83,7 +86,7 @@ export function RegistryView({
     });
   }, [allPlayers, selectedTeamId, roleFilter, search]);
 
-  // Clear stale selections when players are removed
+  // Clear stale selections and invalid team filter when players/teams update in real time
   useEffect(() => {
     setSelectedPlayerIds((prev) => {
       if (prev.size === 0) return prev;
@@ -94,6 +97,12 @@ export function RegistryView({
       return next.size === prev.size ? prev : next;
     });
   }, [playersMap]);
+
+  useEffect(() => {
+    if (selectedTeamId !== 'all' && !teamMap[selectedTeamId]) {
+      setSelectedTeamId('all');
+    }
+  }, [selectedTeamId, teamMap]);
 
   const visiblePlayers = filteredPlayers.slice(0, 200);
   const allFilteredSelected =
@@ -210,6 +219,18 @@ export function RegistryView({
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5" />
                   Upload Excel / CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenGoogleSheets(
+                      selectedTeamId === 'all' ? teams[0]?.id ?? 't01' : selectedTeamId
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-300 hover:bg-sky-500/20 whitespace-nowrap shrink-0"
+                >
+                  <FolderSync className="h-3.5 w-3.5" />
+                  Google Sheets Sync
                 </button>
               </>
             )}

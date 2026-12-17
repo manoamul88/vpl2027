@@ -2,6 +2,7 @@ export type PlayerRole = 'Batsman' | 'Bowler' | 'All-Rounder' | 'Wicket-Keeper';
 export type PlayerTier = 'Marquee' | 'Tier A' | 'Tier B' | 'Emerging';
 export type BattingStyle = 'Right-Hand Bat' | 'Left-Hand Bat';
 export type LotStatus = 'idle' | 'live' | 'paused' | 'sold' | 'unsold' | 'completed';
+export type UserSessionRole = 'admin' | 'viewer';
 
 export interface VplTeam {
   id: string;

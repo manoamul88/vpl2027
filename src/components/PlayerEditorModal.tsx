@@ -529,7 +529,7 @@ export function PlayerEditorModal({
                 className="h-4 w-4 rounded border-slate-600 bg-slate-900 accent-amber-500"
               />
               <span>
-                Include in the 115-player live Auction Shortlist (replaces last pending lot if full)
+                Include in the live Auction Shortlist (replaces last pending lot if full)
               </span>
             </label>
           )}
