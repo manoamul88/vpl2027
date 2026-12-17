@@ -1,0 +1,6 @@
+{
+  "name": "Vaniyambadi Premier League",
+  "description": "Interactive Vaniyambadi Premier League (VPL) live cricket auction and squad management platform for 20 teams, 115 auctioned players, and 1000-point team budgets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

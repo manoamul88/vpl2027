@@ -1,0 +1,234 @@
+import { useMemo, useState } from 'react';
+import { Search } from 'lucide-react';
+import type { AuctionState, ClientWsMessage, PlayerRole } from '../shared/types.ts';
+import { VPL_PLAYER_MAP, VPL_TEAM_MAP } from '../shared/vplData.ts';
+import type { DeskMode } from './DeskModal.tsx';
+
+interface AuctionPoolViewProps {
+  state: AuctionState;
+  deskMode: DeskMode;
+  onSend: (msg: ClientWsMessage) => void;
+  onJumpToFloor: () => void;
+}
+
+type StatusFilter = 'all' | 'pending' | 'sold' | 'unsold';
+
+export function AuctionPoolView({
+  state,
+  deskMode,
+  onSend,
+  onJumpToFloor,
+}: AuctionPoolViewProps) {
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [roleFilter, setRoleFilter] = useState<'All' | PlayerRole>('All');
+
+  const rows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return state.auctionPoolIds
+      .map((playerId, index) => {
+        const player = VPL_PLAYER_MAP[playerId];
+        if (!player) return null;
+        const sale = state.soldRecords[playerId] ?? null;
+        const isUnsold = state.unsoldIds.includes(playerId);
+        const isOnBlock = state.currentPlayerId === playerId && !sale && !isUnsold;
+        const status: Exclude<StatusFilter, 'all'> = sale
+          ? 'sold'
+          : isUnsold
+            ? 'unsold'
+            : 'pending';
+
+        return {
+          lotNumber: index + 1,
+          index,
+          player,
+          sale,
+          isUnsold,
+          isOnBlock,
+          status,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+      .filter((item) => {
+        if (statusFilter !== 'all' && item.status !== statusFilter) return false;
+        if (roleFilter !== 'All' && item.player.role !== roleFilter) return false;
+        if (q) {
+          const homeName = VPL_TEAM_MAP[item.player.homeTeamId]?.name.toLowerCase() ?? '';
+          return (
+            item.player.name.toLowerCase().includes(q) ||
+            homeName.includes(q) ||
+            item.player.tier.toLowerCase().includes(q)
+          );
+        }
+        return true;
+      });
+  }, [state, search, statusFilter, roleFilter]);
+
+  const soldCount = Object.keys(state.soldRecords).length;
+  const unsoldCount = state.unsoldIds.length;
+  const pendingCount = Math.max(0, state.auctionPoolIds.length - soldCount - unsoldCount);
+
+  return (
+    <div className="space-y-6">
+      <section className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+          <div>
+            <h1 className="font-display text-2xl font-bold text-white">
+              Official 115-Player Auction Shortlist
+            </h1>
+            <p className="mt-1 text-sm text-slate-400">
+              Curated from all 20 feeder teams · Base Point 20 PTS · {soldCount} Sold ·{' '}
+              {pendingCount} Pending · {unsoldCount} Unsold
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search player or home team..."
+                className="w-60 rounded-lg border border-slate-700 bg-[#0B1120] py-2 pl-9 pr-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+              />
+            </div>
+
+            <select
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value as 'All' | PlayerRole)}
+              aria-label="Filter by role"
+              className="rounded-lg border border-slate-700 bg-[#0B1120] px-3 py-2 text-sm text-slate-200 focus:border-amber-500 focus:outline-none"
+            >
+              <option value="All">All Roles</option>
+              <option value="Batsman">Batsman</option>
+              <option value="Bowler">Bowler</option>
+              <option value="All-Rounder">All-Rounder</option>
+              <option value="Wicket-Keeper">Wicket-Keeper</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Status Segmented Tabs */}
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          {(
+            [
+              { id: 'all', label: `All (${state.auctionPoolIds.length})` },
+              { id: 'pending', label: `Pending (${pendingCount})` },
+              { id: 'sold', label: `Sold (${soldCount})` },
+              { id: 'unsold', label: `Unsold (${unsoldCount})` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setStatusFilter(tab.id)}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                statusFilter === tab.id
+                  ? 'bg-amber-500 text-slate-950 font-semibold'
+                  : 'border border-slate-800 bg-[#0B1120] text-slate-300 hover:bg-slate-900'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {/* High-Density 115-Player Auction Table */}
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-800 text-xs text-slate-400">
+                <th className="px-3 py-3 font-medium">Lot</th>
+                <th className="px-3 py-3 font-medium">Player</th>
+                <th className="px-3 py-3 font-medium">Role &amp; Tier</th>
+                <th className="px-3 py-3 font-medium">Home Club</th>
+                <th className="px-3 py-3 text-right font-medium">Runs / SR</th>
+                <th className="px-3 py-3 text-right font-medium">Wkts / Econ</th>
+                <th className="px-3 py-3 text-right font-medium">Index</th>
+                <th className="px-3 py-3 text-right font-medium">Auction Status</th>
+                {deskMode.kind === 'auctioneer' && (
+                  <th className="px-3 py-3 text-right font-medium">Action</th>
+                )}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70">
+              {rows.map(({ lotNumber, index, player, sale, isUnsold, isOnBlock }) => {
+                const homeTeam = VPL_TEAM_MAP[player.homeTeamId];
+                const buyer = sale ? VPL_TEAM_MAP[sale.teamId] : null;
+                return (
+                  <tr
+                    key={player.id}
+                    className={`transition-colors ${
+                      isOnBlock ? 'bg-amber-500/10' : 'hover:bg-slate-900/50'
+                    }`}
+                  >
+                    <td className="px-3 py-3 font-mono text-xs text-slate-400 tabular-nums">
+                      #{lotNumber}
+                    </td>
+                    <td className="px-3 py-3">
+                      <div className="font-medium text-slate-100">{player.name}</div>
+                      <div className="text-xs text-slate-500">{player.battingStyle}</div>
+                    </td>
+                    <td className="px-3 py-3 text-xs text-slate-300">
+                      <div>{player.role}</div>
+                      <div className="text-slate-500">{player.tier}</div>
+                    </td>
+                    <td className="px-3 py-3 text-xs text-slate-400">
+                      {homeTeam?.shortCode} · {homeTeam?.name}
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs text-slate-200 tabular-nums">
+                      {player.stats.runs} · {player.stats.strikeRate}
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs text-slate-200 tabular-nums">
+                      {player.stats.wickets} ·{' '}
+                      {player.stats.economy > 0 ? player.stats.economy : '—'}
+                    </td>
+                    <td className="px-3 py-3 text-right font-mono text-xs font-semibold text-amber-400 tabular-nums">
+                      {player.stats.scoutingIndex}
+                    </td>
+                    <td className="px-3 py-3 text-right text-xs tabular-nums">
+                      {sale && buyer ? (
+                        <span className="font-medium text-emerald-400">
+                          Sold · {buyer.shortCode} ({sale.price} PTS)
+                        </span>
+                      ) : isUnsold ? (
+                        <span className="text-slate-500">Unsold</span>
+                      ) : isOnBlock ? (
+                        <span className="font-semibold text-amber-400">On Block Now</span>
+                      ) : (
+                        <span className="text-slate-400">Base {player.basePoints} PTS</span>
+                      )}
+                    </td>
+                    {deskMode.kind === 'auctioneer' && (
+                      <td className="px-3 py-3 text-right">
+                        {!sale && !isOnBlock && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSend({ type: 'lot:start', lotIndex: index });
+                              onJumpToFloor();
+                            }}
+                            className="rounded border border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-amber-500 hover:text-amber-300 whitespace-nowrap"
+                          >
+                            Bring to Block
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+
+          {rows.length === 0 && (
+            <div className="py-10 text-center text-sm text-slate-400">
+              No shortlisted players match your current filters.
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
