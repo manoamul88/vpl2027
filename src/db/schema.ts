@@ -87,3 +87,10 @@ export const auctionMeta = pgTable('auction_meta', {
   activityFeed: jsonb('activity_feed').$type<ActivityLogItem[]>().notNull(),
   updatedAt: timestamp('updated_at').defaultNow(),
 });
+
+export const mediaAssets = pgTable('media_assets', {
+  filename: text('filename').primaryKey(),
+  contentType: text('content_type').notNull(),
+  dataBase64: text('data_base64').notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
+});

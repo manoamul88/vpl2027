@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Upload, X } from 'lucide-react';
 import type { VplTeam } from '../shared/types.ts';
 import { authFetch } from '../lib/authSession.ts';
@@ -21,12 +21,22 @@ export function TeamEditorModal({ open, team, onClose, onSaved }: TeamEditorModa
   const [totalBudget, setTotalBudget] = useState(1000);
   const [logoUrl, setLogoUrl] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [logoStatus, setLogoStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const initializedTeamIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open || !team) return;
+    if (!open || !team) {
+      initializedTeamIdRef.current = null;
+      return;
+    }
+    if (initializedTeamIdRef.current === team.id) {
+      return;
+    }
+    initializedTeamIdRef.current = team.id;
     setError(null);
+    setLogoStatus(null);
     setName(team.name);
     setShortCode(team.shortCode);
     setZone(team.zone);
@@ -39,15 +49,49 @@ export function TeamEditorModal({ open, team, onClose, onSaved }: TeamEditorModa
 
   if (!open || !team) return null;
 
-  async function handleLogoUpload(file: File | undefined) {
-    if (!file) return;
+  async function syncTeamLogoLive(teamId: string, nextLogoUrl: string) {
+    const resp = await authFetch(`/api/admin/teams/${encodeURIComponent(teamId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ logoUrl: nextLogoUrl }),
+    });
+    const result = (await resp.json()) as { error?: string };
+    if (!resp.ok) {
+      throw new Error(result.error || 'Failed to sync team logo live.');
+    }
+    onSaved();
+  }
+
+  async function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !team) return;
     setError(null);
+    setLogoStatus(null);
     setUploading(true);
     try {
       const url = await resizeAndUploadPhoto(file);
       setLogoUrl(url);
+      await syncTeamLogoLive(team.id, url);
+      setLogoStatus('Team logo uploaded and synced live across all screens.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Logo upload failed.');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function handleClearLogo() {
+    if (!team) return;
+    setError(null);
+    setLogoStatus(null);
+    setLogoUrl('');
+    setUploading(true);
+    try {
+      await syncTeamLogoLive(team.id, '');
+      setLogoStatus('Team logo cleared and synced live.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to clear team logo.');
     } finally {
       setUploading(false);
     }
@@ -132,26 +176,32 @@ export function TeamEditorModal({ open, team, onClose, onSaved }: TeamEditorModa
                 {shortCode || team.shortCode}
               </div>
             )}
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-amber-500 hover:text-amber-300">
-                <Upload className="h-3.5 w-3.5" />
-                <span>{uploading ? 'Uploading...' : 'Upload Team Photo / Logo'}</span>
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  disabled={uploading}
-                  onChange={(e) => handleLogoUpload(e.target.files?.[0])}
-                  className="sr-only"
-                />
-              </label>
-              {logoUrl && (
-                <button
-                  type="button"
-                  onClick={() => setLogoUrl('')}
-                  className="rounded-lg border border-slate-800 px-2.5 py-2 text-xs text-slate-400 hover:text-red-300"
-                >
-                  Clear
-                </button>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-amber-500 hover:text-amber-300">
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{uploading ? 'Uploading...' : 'Upload Team Photo / Logo'}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={uploading}
+                    onChange={handleLogoUpload}
+                    className="sr-only"
+                  />
+                </label>
+                {logoUrl && (
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={handleClearLogo}
+                    className="rounded-lg border border-slate-800 px-2.5 py-2 text-xs text-slate-400 hover:text-red-300 disabled:opacity-50"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              {logoStatus && (
+                <div className="text-[11px] font-medium text-emerald-400">{logoStatus}</div>
               )}
             </div>
           </div>

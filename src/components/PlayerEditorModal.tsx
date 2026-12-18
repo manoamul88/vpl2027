@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Upload, X } from 'lucide-react';
 import type {
   BattingStyle,
@@ -58,12 +58,23 @@ export function PlayerEditorModal({
   const [scoutingIndex, setScoutingIndex] = useState(80);
 
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoStatus, setPhotoStatus] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const initializedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    const sessionKey = `${player?.id ?? 'new'}:${defaultTeamId}`;
+    if (initializedKeyRef.current === sessionKey) {
+      return;
+    }
+    initializedKeyRef.current = sessionKey;
     setError(null);
+    setPhotoStatus(null);
     if (player) {
       setSerialNumber(player.serialNumber ?? '');
       setName(player.name);
@@ -119,17 +130,56 @@ export function PlayerEditorModal({
 
   if (!open) return null;
 
-  async function handlePhotoFile(file: File | undefined) {
+  async function syncPlayerPhotoLive(playerId: string, nextUrl: string) {
+    const resp = await authFetch(`/api/admin/players/${encodeURIComponent(playerId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ photoUrl: nextUrl }),
+    });
+    const result = (await resp.json()) as { error?: string };
+    if (!resp.ok) {
+      throw new Error(result.error || 'Could not sync player photo live.');
+    }
+    onSaved();
+  }
+
+  async function handlePhotoFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setError(null);
+    setPhotoStatus(null);
     setUploadingPhoto(true);
     try {
       const url = await resizeAndUploadPhoto(file);
       setPhotoUrl(url);
+      if (isEdit && player) {
+        await syncPlayerPhotoLive(player.id, url);
+        setPhotoStatus('Photo uploaded and synced live across all screens.');
+      } else {
+        setPhotoStatus('Photo ready. Click Add Player to save.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to upload photo.');
     } finally {
       setUploadingPhoto(false);
+    }
+  }
+
+  async function handleClearPhoto() {
+    setError(null);
+    setPhotoStatus(null);
+    setPhotoUrl('');
+    if (isEdit && player) {
+      setUploadingPhoto(true);
+      try {
+        await syncPlayerPhotoLive(player.id, '');
+        setPhotoStatus('Custom photo cleared and synced live.');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to clear photo.');
+      } finally {
+        setUploadingPhoto(false);
+      }
     }
   }
 
@@ -247,20 +297,24 @@ export function PlayerEditorModal({
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
                     disabled={uploadingPhoto}
-                    onChange={(e) => handlePhotoFile(e.target.files?.[0])}
+                    onChange={handlePhotoFile}
                     className="sr-only"
                   />
                 </label>
                 {photoUrl && (
                   <button
                     type="button"
-                    onClick={() => setPhotoUrl('')}
-                    className="rounded-lg border border-slate-800 px-2.5 py-2 text-xs text-slate-400 hover:text-red-300"
+                    disabled={uploadingPhoto}
+                    onClick={handleClearPhoto}
+                    className="rounded-lg border border-slate-800 px-2.5 py-2 text-xs text-slate-400 hover:text-red-300 disabled:opacity-50"
                   >
                     Clear
                   </button>
                 )}
               </div>
+              {photoStatus && (
+                <div className="text-[11px] font-medium text-emerald-400">{photoStatus}</div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:col-span-8">

@@ -10,6 +10,7 @@ import {
   getPlayerPortrait,
 } from '../lib/auctionMath.ts';
 import type { ConnectionStatus } from '../hooks/useAuctionSocket.ts';
+import { LotStatusStamp } from './LotStatusStamp.tsx';
 
 interface ViewerDashboardProps {
   state: AuctionState | null;
@@ -251,7 +252,15 @@ export function ViewerDashboard({
 
             {/* Live Current Bidding Stage + Bid Trail */}
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <section className="overflow-hidden rounded-xl border border-slate-800 bg-[#111827] lg:col-span-8">
+              <section
+                className={`overflow-hidden rounded-xl border bg-[#111827] transition-all duration-300 lg:col-span-8 ${
+                  state.lotStatus === 'sold'
+                    ? 'border-emerald-500/70 shadow-[0_0_32px_rgba(16,185,129,0.18)]'
+                    : state.lotStatus === 'unsold'
+                      ? 'animate-vpl-unsold-shake border-rose-500/60 shadow-[0_0_24px_rgba(244,63,94,0.12)]'
+                      : 'border-slate-800'
+                }`}
+              >
                 {currentPlayer ? (
                   <>
                     <div className="border-b border-slate-800 bg-slate-900/70 px-6 py-4">
@@ -273,9 +282,11 @@ export function ViewerDashboard({
                             className={`text-xs font-semibold ${
                               state.lotStatus === 'sold'
                                 ? 'text-emerald-400'
-                                : state.lotStatus === 'live'
-                                  ? 'text-amber-400'
-                                  : 'text-slate-300'
+                                : state.lotStatus === 'unsold'
+                                  ? 'text-rose-400'
+                                  : state.lotStatus === 'live'
+                                    ? 'text-amber-400'
+                                    : 'text-slate-300'
                             }`}
                           >
                             {state.lotStatus === 'live'
@@ -315,17 +326,31 @@ export function ViewerDashboard({
 
                     <div className="grid grid-cols-1 gap-6 p-6 md:grid-cols-12">
                       <div className="md:col-span-4">
-                        <div className="aspect-square w-full overflow-hidden rounded-xl border border-slate-800 bg-slate-900">
+                        <div
+                          className={`relative aspect-square w-full overflow-hidden rounded-xl border bg-slate-900 transition-colors duration-300 ${
+                            state.lotStatus === 'sold'
+                              ? 'border-emerald-500/80'
+                              : state.lotStatus === 'unsold'
+                                ? 'border-rose-500/70'
+                                : 'border-slate-800'
+                          }`}
+                        >
                           {!imgFailed ? (
                             <img
                               src={getPlayerPortrait(currentPlayer)}
                               alt={currentPlayer.name}
                               referrerPolicy="no-referrer"
                               onError={() => setImgFailed(true)}
-                              className="h-full w-full object-cover object-top"
+                              className={`h-full w-full object-cover object-top transition-all duration-300 ${
+                                state.lotStatus === 'unsold' ? 'grayscale opacity-75' : ''
+                              }`}
                             />
                           ) : (
-                            <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-800 to-slate-950 p-4 text-center">
+                            <div
+                              className={`flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-800 to-slate-950 p-4 text-center transition-all duration-300 ${
+                                state.lotStatus === 'unsold' ? 'grayscale opacity-75' : ''
+                              }`}
+                            >
                               <span className="font-display text-3xl font-bold text-amber-400">
                                 {currentPlayer.name
                                   .split(' ')
@@ -336,6 +361,15 @@ export function ViewerDashboard({
                                 {currentPlayer.role}
                               </span>
                             </div>
+                          )}
+
+                          {(state.lotStatus === 'sold' || state.lotStatus === 'unsold') && (
+                            <LotStatusStamp
+                              key={`${currentPlayer.id}-${state.lotStatus}`}
+                              status={state.lotStatus}
+                              teamShortCode={leadingTeam?.shortCode}
+                              price={state.currentBid}
+                            />
                           )}
                         </div>
                       </div>

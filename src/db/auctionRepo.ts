@@ -3,6 +3,7 @@ import { db } from './index.ts';
 import {
   adminConfig,
   auctionMeta,
+  mediaAssets,
   players,
   soldRecords,
   teams,
@@ -566,5 +567,48 @@ export async function saveAuctionMetaInDb(state: AuctionState): Promise<void> {
       });
   } catch (error) {
     throw wrapDbError('Failed to save auction metadata in database', error);
+  }
+}
+
+export async function saveMediaAssetInDb(
+  filename: string,
+  contentType: string,
+  dataBase64: string
+): Promise<void> {
+  try {
+    await db
+      .insert(mediaAssets)
+      .values({
+        filename,
+        contentType,
+        dataBase64,
+      })
+      .onConflictDoUpdate({
+        target: mediaAssets.filename,
+        set: {
+          contentType,
+          dataBase64,
+        },
+      });
+  } catch (error) {
+    throw wrapDbError('Failed to save uploaded media in database', error);
+  }
+}
+
+export async function getMediaAssetFromDb(
+  filename: string
+): Promise<{ contentType: string; dataBase64: string } | null> {
+  try {
+    const rows = await db
+      .select({
+        contentType: mediaAssets.contentType,
+        dataBase64: mediaAssets.dataBase64,
+      })
+      .from(mediaAssets)
+      .where(eq(mediaAssets.filename, filename))
+      .limit(1);
+    return rows[0] ?? null;
+  } catch (error) {
+    throw wrapDbError('Failed to read uploaded media from database', error);
   }
 }

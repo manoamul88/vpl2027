@@ -1,12 +1,20 @@
 import { authFetch } from './authSession.ts';
 
 export async function resizeAndUploadPhoto(file: File): Promise<string> {
-  if (!file.type.startsWith('image/')) {
+  const looksLikeImage =
+    file.type.startsWith('image/') ||
+    /\.(jpe?g|png|webp|gif|bmp)$/i.test(file.name);
+  if (!looksLikeImage) {
     throw new Error('Please choose a JPEG, PNG, or WebP image file.');
   }
   if (file.size > 12 * 1024 * 1024) {
     throw new Error('Source image file must be under 12 MB.');
   }
+
+  const preferWebp =
+    file.type === 'image/png' ||
+    file.type === 'image/webp' ||
+    /\.(png|webp)$/i.test(file.name);
 
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -28,8 +36,15 @@ export async function resizeAndUploadPhoto(file: File): Promise<string> {
           reject(new Error('Could not initialize image processor.'));
           return;
         }
+        ctx.clearRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
-        const out = canvas.toDataURL('image/jpeg', 0.88);
+
+        let out = preferWebp
+          ? canvas.toDataURL('image/webp', 0.9)
+          : canvas.toDataURL('image/jpeg', 0.88);
+        if (!/^data:image\/(jpeg|jpg|png|webp);base64,/.test(out)) {
+          out = canvas.toDataURL('image/jpeg', 0.88);
+        }
         resolve(out);
       };
       img.onerror = () => reject(new Error('Unable to read the selected image file.'));

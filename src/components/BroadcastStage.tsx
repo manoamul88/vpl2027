@@ -4,7 +4,6 @@ import {
   Clock,
   Copy,
   ExternalLink,
-  Gavel,
   Maximize2,
   Minimize2,
   Monitor,
@@ -21,6 +20,7 @@ import {
   getPlayerPortrait,
 } from '../lib/auctionMath.ts';
 import type { ConnectionStatus } from '../hooks/useAuctionSocket.ts';
+import { LotStatusStamp } from './LotStatusStamp.tsx';
 
 interface BroadcastStageProps {
   state: AuctionState;
@@ -265,21 +265,41 @@ export function BroadcastStage({
             {currentPlayer ? (
               <div
                 key={currentPlayer.id}
-                className="relative grid grid-cols-1 items-center gap-8 rounded-2xl border border-slate-800/90 bg-[#0F172A]/90 p-8 shadow-2xl transition-opacity duration-300 lg:grid-cols-12"
+                className={`relative grid grid-cols-1 items-center gap-8 rounded-2xl border bg-[#0F172A]/90 p-8 shadow-2xl transition-all duration-300 lg:grid-cols-12 ${
+                  state.lotStatus === 'sold'
+                    ? 'border-emerald-500/75 shadow-[0_0_48px_rgba(16,185,129,0.24)]'
+                    : state.lotStatus === 'unsold'
+                      ? 'animate-vpl-unsold-shake border-rose-500/65 shadow-[0_0_32px_rgba(244,63,94,0.16)]'
+                      : 'border-slate-800/90'
+                }`}
               >
                 {/* Giant Player Portrait */}
                 <div className="lg:col-span-4">
-                  <div className="aspect-square w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900 shadow-xl">
+                  <div
+                    className={`relative aspect-square w-full overflow-hidden rounded-2xl border bg-slate-900 shadow-xl transition-colors duration-300 ${
+                      state.lotStatus === 'sold'
+                        ? 'border-emerald-500/80'
+                        : state.lotStatus === 'unsold'
+                          ? 'border-rose-500/70'
+                          : 'border-slate-700/80'
+                    }`}
+                  >
                     {!imgFailed ? (
                       <img
                         src={getPlayerPortrait(currentPlayer)}
                         alt={currentPlayer.name}
                         referrerPolicy="no-referrer"
                         onError={() => setImgFailed(true)}
-                        className="h-full w-full object-cover object-top"
+                        className={`h-full w-full object-cover object-top transition-all duration-300 ${
+                          state.lotStatus === 'unsold' ? 'grayscale opacity-75' : ''
+                        }`}
                       />
                     ) : (
-                      <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-800 to-slate-950">
+                      <div
+                        className={`flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-800 to-slate-950 transition-all duration-300 ${
+                          state.lotStatus === 'unsold' ? 'grayscale opacity-75' : ''
+                        }`}
+                      >
                         <span className="font-display text-5xl font-bold text-amber-400">
                           {currentPlayer.name
                             .split(' ')
@@ -287,6 +307,16 @@ export function BroadcastStage({
                             .join('')}
                         </span>
                       </div>
+                    )}
+
+                    {(state.lotStatus === 'sold' || state.lotStatus === 'unsold') && (
+                      <LotStatusStamp
+                        key={`${currentPlayer.id}-${state.lotStatus}`}
+                        status={state.lotStatus}
+                        teamShortCode={leadingTeam?.shortCode}
+                        price={state.currentBid}
+                        size="lg"
+                      />
                     )}
                   </div>
                 </div>
@@ -422,16 +452,6 @@ export function BroadcastStage({
                     )}
                   </div>
                 </div>
-
-                {/* Dramatic Hammer Sold Overlay Stamp */}
-                {state.lotStatus === 'sold' && leadingTeam && (
-                  <div className="pointer-events-none absolute right-8 top-8 flex items-center gap-2.5 rounded-xl border-2 border-emerald-400 bg-emerald-950/90 px-5 py-2.5 shadow-xl">
-                    <Gavel className="h-6 w-6 text-emerald-400" />
-                    <span className="font-display text-2xl font-extrabold tracking-wide text-emerald-300">
-                      SOLD · {leadingTeam.shortCode} · {state.currentBid} PTS
-                    </span>
-                  </div>
-                )}
               </div>
             ) : (
               <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-12 text-center">

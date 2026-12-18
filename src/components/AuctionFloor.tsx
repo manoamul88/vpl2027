@@ -25,6 +25,7 @@ import {
 } from '../lib/auctionMath.ts';
 import type { ConnectionStatus } from '../hooks/useAuctionSocket.ts';
 import type { DeskMode } from './DeskModal.tsx';
+import { LotStatusStamp } from './LotStatusStamp.tsx';
 
 interface AuctionFloorProps {
   state: AuctionState;
@@ -72,8 +73,11 @@ export function AuctionFloor({
 
   useEffect(() => {
     setImgFailed(false);
-    setCustomBidInput('');
   }, [state.currentPlayerId, currentPlayer?.photoUrl]);
+
+  useEffect(() => {
+    setCustomBidInput('');
+  }, [state.currentPlayerId]);
 
   const homeTeam = currentPlayer ? teamMap[currentPlayer.homeTeamId] : null;
   const leadingTeam = state.highestBidderTeamId ? teamMap[state.highestBidderTeamId] : null;
@@ -226,7 +230,15 @@ export function AuctionFloor({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-8">
           {currentPlayer ? (
-            <section className="overflow-hidden rounded-xl border border-slate-800 bg-[#111827]">
+            <section
+              className={`overflow-hidden rounded-xl border bg-[#111827] transition-all duration-300 ${
+                state.lotStatus === 'sold'
+                  ? 'border-emerald-500/70 shadow-[0_0_32px_rgba(16,185,129,0.18)]'
+                  : state.lotStatus === 'unsold'
+                    ? 'animate-vpl-unsold-shake border-rose-500/60 shadow-[0_0_24px_rgba(244,63,94,0.12)]'
+                    : 'border-slate-800'
+              }`}
+            >
               {/* Lot Header & Countdown Bar */}
               <div className="border-b border-slate-800 bg-slate-900/70 px-6 py-4">
                 <div className="flex flex-wrap items-center justify-between gap-4">
@@ -259,7 +271,7 @@ export function AuctionFloor({
                         state.lotStatus === 'sold'
                           ? 'text-emerald-400'
                           : state.lotStatus === 'unsold'
-                            ? 'text-slate-400'
+                            ? 'text-rose-400'
                             : remainingSeconds <= 4 && state.lotStatus === 'live'
                               ? 'text-red-400'
                               : remainingSeconds <= 9 && state.lotStatus === 'live'
@@ -297,17 +309,31 @@ export function AuctionFloor({
               {/* Player Photo & Basic Profile */}
               <div className="grid grid-cols-1 gap-6 p-6 md:grid-cols-12">
                 <div className="md:col-span-4">
-                  <div className="relative aspect-square w-full overflow-hidden rounded-xl border border-slate-800 bg-slate-900">
+                  <div
+                    className={`relative aspect-square w-full overflow-hidden rounded-xl border bg-slate-900 transition-colors duration-300 ${
+                      state.lotStatus === 'sold'
+                        ? 'border-emerald-500/80'
+                        : state.lotStatus === 'unsold'
+                          ? 'border-rose-500/70'
+                          : 'border-slate-800'
+                    }`}
+                  >
                     {!imgFailed ? (
                       <img
                         src={getPlayerPortrait(currentPlayer)}
                         alt={`${currentPlayer.name} — ${currentPlayer.role}`}
                         referrerPolicy="no-referrer"
                         onError={() => setImgFailed(true)}
-                        className="h-full w-full object-cover object-top"
+                        className={`h-full w-full object-cover object-top transition-all duration-300 ${
+                          state.lotStatus === 'unsold' ? 'grayscale opacity-75' : ''
+                        }`}
                       />
                     ) : (
-                      <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-800 to-slate-950 p-4 text-center">
+                      <div
+                        className={`flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-800 to-slate-950 p-4 text-center transition-all duration-300 ${
+                          state.lotStatus === 'unsold' ? 'grayscale opacity-75' : ''
+                        }`}
+                      >
                         <span className="font-display text-3xl font-bold text-amber-400">
                           {currentPlayer.name
                             .split(' ')
@@ -316,6 +342,15 @@ export function AuctionFloor({
                         </span>
                         <span className="mt-2 text-xs text-slate-400">{currentPlayer.role}</span>
                       </div>
+                    )}
+
+                    {(state.lotStatus === 'sold' || state.lotStatus === 'unsold') && (
+                      <LotStatusStamp
+                        key={`${currentPlayer.id}-${state.lotStatus}`}
+                        status={state.lotStatus}
+                        teamShortCode={leadingTeam?.shortCode}
+                        price={state.currentBid}
+                      />
                     )}
                   </div>
                 </div>

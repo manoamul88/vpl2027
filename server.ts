@@ -38,11 +38,13 @@ import {
   deleteSoldRecordsInDb,
   findViewerByIdentifier,
   getAdminCredentialsFromDb,
+  getMediaAssetFromDb,
   importPlayersInDb,
   loadOrSeedAuctionState,
   replaceAllTeamsAndPlayersInDb,
   saveAdminCredentialsInDb,
   saveAuctionMetaInDb,
+  saveMediaAssetInDb,
   seedFullStateInDb,
   upsertFirebaseUser,
   upsertPlayerInDb,
@@ -335,6 +337,23 @@ async function startServer() {
           }
         }
         state = loadedState;
+        void (async () => {
+          try {
+            const files = await fs.readdir(UPLOAD_DIR);
+            for (const f of files) {
+              if (!/^[a-f0-9-]+\.(jpg|png|webp)$/.test(f)) continue;
+              const existing = await getMediaAssetFromDb(f);
+              if (existing) continue;
+              const buf = await fs.readFile(path.join(UPLOAD_DIR, f));
+              const ext = path.extname(f).slice(1);
+              const contentType =
+                ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+              await saveMediaAssetInDb(f, contentType, buf.toString('base64'));
+            }
+          } catch {
+            // Ignore optional legacy upload directory sync errors
+          }
+        })();
       })().catch((err) => {
         initPromise = null;
         throw err;
@@ -1270,7 +1289,7 @@ async function startServer() {
     }
   });
 
-  // Serve uploaded photos safely with path confinement
+  // Serve uploaded photos from local cache or Cloud SQL PostgreSQL media_assets
   app.get('/uploads/:filename', async (req, res) => {
     const filename = req.params.filename;
     if (!/^[a-f0-9-]+\.(jpg|png|webp)$/.test(filename)) {
@@ -1282,51 +1301,89 @@ async function startServer() {
       res.status(403).json({ error: 'Forbidden path.' });
       return;
     }
+    const ext = path.extname(filename).slice(1);
+    const fallbackType =
+      ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+
     try {
-      const data = await fs.readFile(resolved);
-      const ext = path.extname(filename).slice(1);
-      const contentType =
-        ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
-      res.setHeader('Content-Type', contentType);
+      const diskBuf = await fs.readFile(resolved);
+      // Opportunistically backfill legacy tmp uploads into PostgreSQL once
+      void getMediaAssetFromDb(filename)
+        .then((existing) => {
+          if (!existing) {
+            return saveMediaAssetInDb(filename, fallbackType, diskBuf.toString('base64'));
+          }
+        })
+        .catch(() => {});
+      res.setHeader('Content-Type', fallbackType);
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.send(data);
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.send(diskBuf);
+      return;
+    } catch {
+      // Cache miss on this container — load from Cloud SQL PostgreSQL
+    }
+
+    try {
+      const dbAsset = await getMediaAssetFromDb(filename);
+      if (!dbAsset) {
+        res.status(404).json({ error: 'Uploaded image not found.' });
+        return;
+      }
+      const buf = Buffer.from(dbAsset.dataBase64, 'base64');
+      await fs.writeFile(resolved, buf).catch(() => {});
+      res.setHeader('Content-Type', dbAsset.contentType || fallbackType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.send(buf);
     } catch {
       res.status(404).json({ error: 'Uploaded image not found.' });
     }
   });
 
-  // Upload photo endpoint (requires admin auth; validates base64 image & magic bytes)
+  // Upload photo endpoint (requires admin auth; persists to Cloud SQL PostgreSQL & tmp cache)
   app.post('/api/upload-photo', requireAdminAuth, async (req, res) => {
-    const raw = req.body?.dataUrl;
-    if (typeof raw !== 'string') {
-      res.status(400).json({ error: 'Image dataUrl is required.' });
-      return;
-    }
-    const match = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(raw.trim());
-    if (!match) {
-      res.status(400).json({ error: 'Only JPEG, PNG, or WebP images are supported.' });
-      return;
-    }
-    const buf = Buffer.from(match[2], 'base64');
-    if (buf.length === 0 || buf.length > 2.5 * 1024 * 1024) {
-      res.status(400).json({ error: 'Image must be smaller than 2.5 MB.' });
-      return;
-    }
-    const detectedExt = detectImageMagic(buf);
-    if (!detectedExt) {
-      res.status(400).json({ error: 'Uploaded file failed image format verification.' });
-      return;
-    }
+    try {
+      const raw = req.body?.dataUrl;
+      if (typeof raw !== 'string') {
+        res.status(400).json({ error: 'Image dataUrl is required.' });
+        return;
+      }
+      const match = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(raw.trim());
+      if (!match) {
+        res.status(400).json({ error: 'Only JPEG, PNG, or WebP images are supported.' });
+        return;
+      }
+      const buf = Buffer.from(match[2], 'base64');
+      if (buf.length === 0 || buf.length > 2.5 * 1024 * 1024) {
+        res.status(400).json({ error: 'Image must be smaller than 2.5 MB.' });
+        return;
+      }
+      const detectedExt = detectImageMagic(buf);
+      if (!detectedExt) {
+        res.status(400).json({ error: 'Uploaded file failed image format verification.' });
+        return;
+      }
 
-    const safeName = `${crypto.randomUUID()}.${detectedExt}`;
-    const targetPath = path.resolve(UPLOAD_DIR, safeName);
-    if (!targetPath.startsWith(UPLOAD_DIR + path.sep)) {
-      res.status(500).json({ error: 'Storage path error.' });
-      return;
+      const safeName = `${crypto.randomUUID()}.${detectedExt}`;
+      const contentType =
+        detectedExt === 'png'
+          ? 'image/png'
+          : detectedExt === 'webp'
+            ? 'image/webp'
+            : 'image/jpeg';
+
+      await saveMediaAssetInDb(safeName, contentType, buf.toString('base64'));
+
+      const targetPath = path.resolve(UPLOAD_DIR, safeName);
+      if (targetPath.startsWith(UPLOAD_DIR + path.sep)) {
+        await fs.writeFile(targetPath, buf).catch(() => {});
+      }
+      res.json({ url: `/uploads/${safeName}` });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Photo upload failed.';
+      res.status(500).json({ error: message });
     }
-    await fs.writeFile(targetPath, buf);
-    res.json({ url: `/uploads/${safeName}` });
   });
 
   // Enforce admin bearer authentication on all /api/admin/* endpoints
