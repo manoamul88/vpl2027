@@ -3,6 +3,7 @@ import { db } from './index.ts';
 import {
   adminConfig,
   auctionMeta,
+  completedBiddingRecords,
   mediaAssets,
   players,
   soldRecords,
@@ -15,6 +16,7 @@ import type {
   AuctionState,
   BattingStyle,
   BidEvent,
+  CompletedBiddingRecord,
   LotStatus,
   PlayerRole,
   PlayerTier,
@@ -212,6 +214,7 @@ function buildPlayerRows(playersList: VplPlayer[]) {
 export async function seedFullStateInDb(state: AuctionState): Promise<void> {
   try {
     await db.transaction(async (tx) => {
+      await tx.delete(completedBiddingRecords);
       await tx.delete(soldRecords);
       await tx.delete(players);
       await tx.delete(teams);
@@ -239,6 +242,22 @@ export async function seedFullStateInDb(state: AuctionState): Promise<void> {
         await tx.insert(soldRecords).values(soldList.slice(i, i + 100));
       }
 
+      const completedList = Object.values(state.completedRecords ?? {}).map((r) => ({
+        playerId: r.playerId,
+        lotNumber: r.lotNumber,
+        outcome: r.outcome,
+        winningTeamId: r.winningTeamId,
+        finalPrice: r.finalPrice,
+        openingBid: r.openingBid,
+        bidCount: r.bidCount,
+        bidHistoryJson: r.bidHistory,
+        completedAtMs: r.completedAt,
+        updatedAt: new Date(),
+      }));
+      for (let i = 0; i < completedList.length; i += 100) {
+        await tx.insert(completedBiddingRecords).values(completedList.slice(i, i + 100));
+      }
+
       await tx.insert(auctionMeta).values({
         id: 1,
         auctionPoolIds: state.auctionPoolIds,
@@ -248,6 +267,7 @@ export async function seedFullStateInDb(state: AuctionState): Promise<void> {
         currentBid: state.currentBid,
         highestBidderTeamId: state.highestBidderTeamId,
         bidHistory: state.bidHistory,
+        lotDurationSeconds: state.lotDurationSeconds ?? 25,
         unsoldIds: state.unsoldIds,
         activityFeed: state.activityFeed,
         updatedAt: new Date(),
@@ -272,9 +292,10 @@ export async function loadOrSeedAuctionState(
       return fresh;
     }
 
-    const [playerRows, soldRows, metaRows] = await Promise.all([
+    const [playerRows, soldRows, completedRows, metaRows] = await Promise.all([
       db.select().from(players).orderBy(asc(players.sortOrder), asc(players.id)),
       db.select().from(soldRecords),
+      db.select().from(completedBiddingRecords),
       db.select().from(auctionMeta).where(eq(auctionMeta.id, 1)).limit(1),
     ]);
 
@@ -320,12 +341,70 @@ export async function loadOrSeedAuctionState(
       };
     }
 
+    const loadedCompleted: Record<string, CompletedBiddingRecord> = {};
+    for (const row of completedRows) {
+      loadedCompleted[row.playerId] = {
+        playerId: row.playerId,
+        lotNumber: row.lotNumber,
+        outcome: row.outcome === 'unsold' ? 'unsold' : 'sold',
+        winningTeamId: row.winningTeamId ?? null,
+        finalPrice: row.finalPrice,
+        openingBid: row.openingBid,
+        bidCount: row.bidCount,
+        bidHistory: Array.isArray(row.bidHistoryJson) ? (row.bidHistoryJson as BidEvent[]) : [],
+        completedAt: Number(row.completedAtMs),
+      };
+    }
+
     const meta = metaRows[0];
+    const poolIds = Array.isArray(meta?.auctionPoolIds) ? meta.auctionPoolIds : [];
+    const unsoldList = Array.isArray(meta?.unsoldIds) ? meta.unsoldIds : [];
+
+    // Backfill completedRecords for any existing sold or unsold players missing detailed records
+    for (const sale of Object.values(loadedSold)) {
+      if (!loadedCompleted[sale.playerId]) {
+        loadedCompleted[sale.playerId] = {
+          playerId: sale.playerId,
+          lotNumber: sale.lotNumber,
+          outcome: 'sold',
+          winningTeamId: sale.teamId,
+          finalPrice: sale.price,
+          openingBid: sale.price,
+          bidCount: 1,
+          bidHistory: [
+            {
+              id: `bid-legacy-${sale.playerId}`,
+              teamId: sale.teamId,
+              amount: sale.price,
+              timestamp: sale.timestamp,
+            },
+          ],
+          completedAt: sale.timestamp,
+        };
+      }
+    }
+    for (const pid of unsoldList) {
+      if (!loadedCompleted[pid] && !loadedSold[pid]) {
+        const idx = poolIds.indexOf(pid);
+        loadedCompleted[pid] = {
+          playerId: pid,
+          lotNumber: idx >= 0 ? idx + 1 : 0,
+          outcome: 'unsold',
+          winningTeamId: null,
+          finalPrice: 0,
+          openingBid: 0,
+          bidCount: 0,
+          bidHistory: [],
+          completedAt: Date.now(),
+        };
+      }
+    }
+
     const teamBudgets: Record<string, TeamAuctionSnapshot> = {};
     const hydrated: AuctionState = {
       teams: loadedTeams,
       players: loadedPlayers,
-      auctionPoolIds: Array.isArray(meta?.auctionPoolIds) ? meta.auctionPoolIds : [],
+      auctionPoolIds: poolIds,
       currentLotIndex: meta?.currentLotIndex ?? 0,
       currentPlayerId: meta?.currentPlayerId ?? null,
       lotStatus: (meta?.lotStatus as LotStatus) ?? 'idle',
@@ -334,8 +413,10 @@ export async function loadOrSeedAuctionState(
       bidHistory: Array.isArray(meta?.bidHistory) ? (meta.bidHistory as BidEvent[]) : [],
       lotEndsAt: null,
       remainingSecondsOnPause: null,
+      lotDurationSeconds: meta?.lotDurationSeconds ?? initialLotSeconds,
       soldRecords: loadedSold,
-      unsoldIds: Array.isArray(meta?.unsoldIds) ? meta.unsoldIds : [],
+      completedRecords: loadedCompleted,
+      unsoldIds: unsoldList,
       teamBudgets,
       activityFeed: Array.isArray(meta?.activityFeed)
         ? (meta.activityFeed as ActivityLogItem[])
@@ -407,6 +488,9 @@ export async function deletePlayersInDb(playerIds: string[]): Promise<void> {
     await db.transaction(async (tx) => {
       for (let i = 0; i < playerIds.length; i += 200) {
         const chunk = playerIds.slice(i, i + 200);
+        await tx
+          .delete(completedBiddingRecords)
+          .where(inArray(completedBiddingRecords.playerId, chunk));
         await tx.delete(soldRecords).where(inArray(soldRecords.playerId, chunk));
         await tx.delete(players).where(inArray(players.id, chunk));
       }
@@ -424,6 +508,9 @@ export async function importPlayersInDb(
     await db.transaction(async (tx) => {
       for (let i = 0; i < removePlayerIds.length; i += 200) {
         const chunk = removePlayerIds.slice(i, i + 200);
+        await tx
+          .delete(completedBiddingRecords)
+          .where(inArray(completedBiddingRecords.playerId, chunk));
         await tx.delete(soldRecords).where(inArray(soldRecords.playerId, chunk));
         await tx.delete(players).where(inArray(players.id, chunk));
       }
@@ -444,6 +531,7 @@ export async function replaceAllTeamsAndPlayersInDb(
 ): Promise<void> {
   try {
     await db.transaction(async (tx) => {
+      await tx.delete(completedBiddingRecords);
       await tx.delete(soldRecords);
       await tx.delete(players);
       await tx.delete(teams);
@@ -533,6 +621,54 @@ export async function deleteSoldRecordsInDb(playerIds: string[]): Promise<void> 
   }
 }
 
+export async function upsertCompletedBiddingRecordInDb(
+  record: CompletedBiddingRecord
+): Promise<void> {
+  try {
+    await db
+      .insert(completedBiddingRecords)
+      .values({
+        playerId: record.playerId,
+        lotNumber: record.lotNumber,
+        outcome: record.outcome,
+        winningTeamId: record.winningTeamId,
+        finalPrice: record.finalPrice,
+        openingBid: record.openingBid,
+        bidCount: record.bidCount,
+        bidHistoryJson: record.bidHistory,
+        completedAtMs: record.completedAt,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: completedBiddingRecords.playerId,
+        set: {
+          lotNumber: record.lotNumber,
+          outcome: record.outcome,
+          winningTeamId: record.winningTeamId,
+          finalPrice: record.finalPrice,
+          openingBid: record.openingBid,
+          bidCount: record.bidCount,
+          bidHistoryJson: record.bidHistory,
+          completedAtMs: record.completedAt,
+          updatedAt: new Date(),
+        },
+      });
+  } catch (error) {
+    throw wrapDbError('Failed to save completed bidding record in database', error);
+  }
+}
+
+export async function deleteCompletedBiddingRecordsInDb(playerIds: string[]): Promise<void> {
+  if (playerIds.length === 0) return;
+  try {
+    await db
+      .delete(completedBiddingRecords)
+      .where(inArray(completedBiddingRecords.playerId, playerIds));
+  } catch (error) {
+    throw wrapDbError('Failed to delete completed bidding records from database', error);
+  }
+}
+
 export async function saveAuctionMetaInDb(state: AuctionState): Promise<void> {
   try {
     await db
@@ -546,6 +682,7 @@ export async function saveAuctionMetaInDb(state: AuctionState): Promise<void> {
         currentBid: state.currentBid,
         highestBidderTeamId: state.highestBidderTeamId,
         bidHistory: state.bidHistory,
+        lotDurationSeconds: state.lotDurationSeconds ?? 25,
         unsoldIds: state.unsoldIds,
         activityFeed: state.activityFeed,
         updatedAt: new Date(),
@@ -560,6 +697,7 @@ export async function saveAuctionMetaInDb(state: AuctionState): Promise<void> {
           currentBid: state.currentBid,
           highestBidderTeamId: state.highestBidderTeamId,
           bidHistory: state.bidHistory,
+          lotDurationSeconds: state.lotDurationSeconds ?? 25,
           unsoldIds: state.unsoldIds,
           activityFeed: state.activityFeed,
           updatedAt: new Date(),

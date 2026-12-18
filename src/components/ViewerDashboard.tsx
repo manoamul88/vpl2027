@@ -4,9 +4,11 @@ import type { AuctionState, PlayerRole } from '../shared/types.ts';
 import { PLAYER_BASE_POINTS, TEAM_TOTAL_BUDGET } from '../shared/vplData.ts';
 import { buildTeamMap, getPlayersList, getPlayersMap, getTeamsList } from '../shared/stateHelpers.ts';
 import {
+  INITIAL_LOT_CLOCK_SECONDS,
   MAX_SQUAD_QUOTA,
   MIN_SQUAD_QUOTA,
   VPL_CREST_IMAGE,
+  formatAuctionClock,
   getPlayerPortrait,
 } from '../lib/auctionMath.ts';
 import type { ConnectionStatus } from '../hooks/useAuctionSocket.ts';
@@ -66,15 +68,20 @@ export function ViewerDashboard({
     return Math.max(0, Math.ceil((state.lotEndsAt - (nowMs + clockOffsetMs)) / 1000));
   }, [state, nowMs, clockOffsetMs]);
 
+  const totalClockSeconds = Math.max(
+    INITIAL_LOT_CLOCK_SECONDS,
+    state?.lotDurationSeconds ?? INITIAL_LOT_CLOCK_SECONDS
+  );
+
   const clockProgressPct = useMemo(() => {
     if (!state) return 0;
     if (state.lotStatus === 'paused') {
-      return Math.min(100, ((state.remainingSecondsOnPause ?? 0) / 25) * 100);
+      return Math.min(100, ((state.remainingSecondsOnPause ?? 0) / totalClockSeconds) * 100);
     }
     if (state.lotStatus !== 'live' || state.lotEndsAt === null) return 0;
     const ms = Math.max(0, state.lotEndsAt - (nowMs + clockOffsetMs));
-    return Math.min(100, (ms / 25000) * 100);
-  }, [state, nowMs, clockOffsetMs]);
+    return Math.min(100, (ms / (totalClockSeconds * 1000)) * 100);
+  }, [state, totalClockSeconds, nowMs, clockOffsetMs]);
 
   const poolSet = useMemo(
     () => new Set(state?.auctionPoolIds ?? []),
@@ -303,7 +310,7 @@ export function ViewerDashboard({
                             <Clock className="h-4 w-4 text-amber-400" />
                             <span>
                               {state.lotStatus === 'live' || state.lotStatus === 'paused'
-                                ? `${String(remainingSeconds).padStart(2, '0')}s`
+                                ? formatAuctionClock(remainingSeconds)
                                 : '--'}
                             </span>
                           </div>
@@ -618,6 +625,7 @@ export function ViewerDashboard({
                       <th className="px-3 py-3 font-medium">Home Team Name</th>
                       <th className="px-3 py-3 font-medium">Playing Role</th>
                       <th className="px-3 py-3 font-medium">Auction Status</th>
+                      <th className="px-3 py-3 font-medium">Bidding Details</th>
                       <th className="px-3 py-3 font-medium">Drafted Team</th>
                       <th className="px-3 py-3 text-right font-medium">Points</th>
                     </tr>
@@ -626,6 +634,7 @@ export function ViewerDashboard({
                     {filteredPlayers.slice(0, 200).map((player, idx) => {
                       const homeTeam = teamMap[player.homeTeamId];
                       const sale = state.soldRecords[player.id];
+                      const completed = state.completedRecords?.[player.id];
                       const draftedTeam = sale ? teamMap[sale.teamId] : null;
                       const isOnBlock = state.currentPlayerId === player.id;
                       const isUnsold = state.unsoldIds.includes(player.id);
@@ -660,11 +669,26 @@ export function ViewerDashboard({
                             ) : sale ? (
                               <span className="text-emerald-400">Sold</span>
                             ) : isUnsold ? (
-                              <span className="text-slate-400">Unsold</span>
+                              <span className="text-rose-400">Unsold</span>
                             ) : inPool ? (
                               <span className="text-sky-400">Upcoming Lot</span>
                             ) : (
                               <span className="text-slate-500">Registered</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-xs text-slate-400 tabular-nums">
+                            {completed ? (
+                              <span>
+                                {completed.bidCount} {completed.bidCount === 1 ? 'bid' : 'bids'}
+                                {completed.openingBid > 0 ? ` · Open ${completed.openingBid}` : ''}
+                              </span>
+                            ) : isOnBlock && state.bidHistory.length > 0 ? (
+                              <span className="text-amber-300">
+                                {state.bidHistory.length} live{' '}
+                                {state.bidHistory.length === 1 ? 'bid' : 'bids'}
+                              </span>
+                            ) : (
+                              '—'
                             )}
                           </td>
                           <td className="px-3 py-2.5 text-xs text-slate-200">

@@ -17,8 +17,11 @@ import type { AuctionState, ClientWsMessage, VplPlayer } from '../shared/types.t
 import { PLAYER_BASE_POINTS, TEAM_TOTAL_BUDGET } from '../shared/vplData.ts';
 import { buildTeamMap, getPlayersMap, getTeamsList } from '../shared/stateHelpers.ts';
 import {
+  INITIAL_LOT_CLOCK_SECONDS,
+  MAX_LOT_CLOCK_SECONDS,
   MAX_SQUAD_QUOTA,
   MIN_SQUAD_QUOTA,
+  formatAuctionClock,
   getMaxSafeBid,
   getPlayerPortrait,
   validateBidClient,
@@ -95,15 +98,20 @@ export function AuctionFloor({
     return Math.max(0, Math.ceil((state.lotEndsAt - serverNow) / 1000));
   }, [state.lotStatus, state.lotEndsAt, state.remainingSecondsOnPause, nowMs, clockOffsetMs]);
 
+  const totalClockSeconds = Math.max(
+    INITIAL_LOT_CLOCK_SECONDS,
+    state.lotDurationSeconds ?? INITIAL_LOT_CLOCK_SECONDS
+  );
+
   const clockProgressPct = useMemo(() => {
     if (state.lotStatus === 'paused') {
-      return Math.min(100, ((state.remainingSecondsOnPause ?? 0) / 25) * 100);
+      return Math.min(100, ((state.remainingSecondsOnPause ?? 0) / totalClockSeconds) * 100);
     }
     if (state.lotStatus !== 'live' || state.lotEndsAt === null) return 0;
     const serverNow = nowMs + clockOffsetMs;
     const ms = Math.max(0, state.lotEndsAt - serverNow);
-    return Math.min(100, (ms / 25000) * 100);
-  }, [state.lotStatus, state.lotEndsAt, state.remainingSecondsOnPause, nowMs, clockOffsetMs]);
+    return Math.min(100, (ms / (totalClockSeconds * 1000)) * 100);
+  }, [state.lotStatus, state.lotEndsAt, state.remainingSecondsOnPause, totalClockSeconds, nowMs, clockOffsetMs]);
 
   const minBasePoints = currentPlayer?.basePoints ?? PLAYER_BASE_POINTS;
   const nextMinBid = state.currentBid === 0 ? minBasePoints : state.currentBid + 5;
@@ -116,6 +124,13 @@ export function AuctionFloor({
   const soldCount = Object.keys(state.soldRecords).length;
   const unsoldCount = state.unsoldIds.length;
   const pendingCount = Math.max(0, state.auctionPoolIds.length - soldCount - unsoldCount);
+
+  const recentCompleted = useMemo(() => {
+    return Object.values(state.completedRecords ?? {})
+      .filter((rec) => Boolean(playersMap[rec.playerId]))
+      .sort((a, b) => b.completedAt - a.completedAt)
+      .slice(0, 8);
+  }, [state.completedRecords, playersMap]);
 
   const upcomingLots = useMemo(() => {
     const list: { index: number; playerId: string }[] = [];
@@ -285,7 +300,7 @@ export function AuctionFloor({
                       <Clock className="h-4 w-4 text-amber-400" />
                       <span>
                         {state.lotStatus === 'live' || state.lotStatus === 'paused'
-                          ? `${String(remainingSeconds).padStart(2, '0')}s`
+                          ? formatAuctionClock(remainingSeconds)
                           : '--'}
                       </span>
                     </div>
@@ -457,14 +472,50 @@ export function AuctionFloor({
                         </span>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onSend({ type: 'lot:next' })}
-                      className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-5 py-2.5 text-sm font-semibold text-slate-950 transition-colors hover:bg-amber-400 whitespace-nowrap shrink-0"
-                    >
-                      Next Player Lot
-                      <ArrowRight className="h-4 w-4" />
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {deskMode.kind === 'auctioneer' && (
+                        <>
+                          {state.lotStatus === 'sold' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSend({
+                                  type: 'lot:undoCompleted',
+                                  playerId: currentPlayer.id,
+                                  mode: 'previousBid',
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-500/10 px-3.5 py-2.5 text-xs font-semibold text-amber-300 transition-colors hover:bg-amber-500/20 whitespace-nowrap shrink-0"
+                            >
+                              <Undo2 className="h-3.5 w-3.5" />
+                              Undo Winning Bid
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSend({
+                                type: 'lot:undoCompleted',
+                                playerId: currentPlayer.id,
+                                mode: 'reopenLot',
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-500 hover:bg-slate-800 whitespace-nowrap shrink-0"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            {state.lotStatus === 'sold' ? 'Reopen Lot' : 'Undo Unsold'}
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onSend({ type: 'lot:next' })}
+                        className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-5 py-2.5 text-sm font-semibold text-slate-950 transition-colors hover:bg-amber-400 whitespace-nowrap shrink-0"
+                      >
+                        Next Player Lot
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className="space-y-5">
@@ -615,8 +666,45 @@ export function AuctionFloor({
                             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap shrink-0"
                           >
                             <Undo2 className="h-3.5 w-3.5" />
-                            Undo Bid
+                            Undo Current Bid
                           </button>
+                          <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#0B1120] p-1">
+                            <span className="px-1.5 text-[11px] font-medium text-slate-400">
+                              Clock:
+                            </span>
+                            <button
+                              type="button"
+                              disabled={remainingSeconds >= MAX_LOT_CLOCK_SECONDS}
+                              onClick={() => onSend({ type: 'lot:extendClock', addSeconds: 30 })}
+                              title="Increase clock by 30 seconds"
+                              className="rounded px-2 py-1 font-mono text-[11px] font-semibold text-slate-200 hover:bg-slate-800 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
+                            >
+                              +30s
+                            </button>
+                            <button
+                              type="button"
+                              disabled={remainingSeconds >= MAX_LOT_CLOCK_SECONDS}
+                              onClick={() => onSend({ type: 'lot:extendClock', addSeconds: 60 })}
+                              title="Increase clock by 1 minute (up to 5:00)"
+                              className="rounded px-2 py-1 font-mono text-[11px] font-semibold text-slate-200 hover:bg-slate-800 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
+                            >
+                              +1m
+                            </button>
+                            <button
+                              type="button"
+                              disabled={remainingSeconds >= MAX_LOT_CLOCK_SECONDS}
+                              onClick={() =>
+                                onSend({
+                                  type: 'lot:extendClock',
+                                  setSeconds: MAX_LOT_CLOCK_SECONDS,
+                                })
+                              }
+                              title="Increase clock to maximum 5 minutes (5:00)"
+                              className="rounded bg-amber-500/15 px-2 py-1 font-mono text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
+                            >
+                              5m Max
+                            </button>
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
@@ -787,11 +875,27 @@ export function AuctionFloor({
         {/* Right 4 cols */}
         <aside className="space-y-6 lg:col-span-4">
           <section className="rounded-xl border border-slate-800 bg-[#111827] p-5">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
               <h2 className="text-sm font-semibold text-slate-100">Current Lot Bid Trail</h2>
-              <span className="font-mono text-xs text-slate-400 tabular-nums">
-                {state.bidHistory.length} bids
-              </span>
+              <div className="flex items-center gap-2">
+                {deskMode.kind === 'auctioneer' &&
+                  state.bidHistory.length > 0 &&
+                  (state.lotStatus === 'live' ||
+                    state.lotStatus === 'paused' ||
+                    state.lotStatus === 'sold') && (
+                    <button
+                      type="button"
+                      onClick={() => onSend({ type: 'bid:undo' })}
+                      className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20"
+                    >
+                      <Undo2 className="h-3 w-3" />
+                      Undo
+                    </button>
+                  )}
+                <span className="font-mono text-xs text-slate-400 tabular-nums">
+                  {state.bidHistory.length} bids
+                </span>
+              </div>
             </div>
             {state.bidHistory.length === 0 ? (
               <p className="py-6 text-center text-xs text-slate-500">
@@ -862,6 +966,105 @@ export function AuctionFloor({
                         >
                           Call Lot
                         </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          <section className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h2 className="text-sm font-semibold text-slate-100">Completed Players Bidding</h2>
+              <span className="font-mono text-xs text-slate-400 tabular-nums">
+                {Object.keys(state.completedRecords ?? {}).length} logged
+              </span>
+            </div>
+            {recentCompleted.length === 0 ? (
+              <p className="py-5 text-center text-xs text-slate-500">
+                Completed lot results and full bid details will appear here as players finish.
+              </p>
+            ) : (
+              <ul className="divide-y divide-slate-800/80 max-h-72 overflow-y-auto">
+                {recentCompleted.map((rec) => {
+                  const p = playersMap[rec.playerId];
+                  if (!p) return null;
+                  const winTeam = rec.winningTeamId ? teamMap[rec.winningTeamId] : null;
+                  return (
+                    <li key={rec.playerId} className="py-2.5 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-semibold text-slate-100">
+                            <span className="mr-1 font-mono text-slate-500">#{rec.lotNumber}</span>
+                            {p.name}
+                          </div>
+                          <div className="mt-0.5 text-[11px] tabular-nums">
+                            {rec.outcome === 'sold' && winTeam ? (
+                              <span className="font-medium text-emerald-400">
+                                Sold · {winTeam.shortCode} · {rec.finalPrice} PTS
+                              </span>
+                            ) : (
+                              <span className="font-medium text-rose-400">Unsold</span>
+                            )}
+                            <span className="text-slate-500">
+                              {' '}
+                              · {rec.bidCount} {rec.bidCount === 1 ? 'bid' : 'bids'}
+                              {rec.openingBid > 0 ? ` (Open ${rec.openingBid})` : ''}
+                            </span>
+                          </div>
+                        </div>
+                        {deskMode.kind === 'auctioneer' && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            {rec.outcome === 'sold' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onSend({
+                                    type: 'lot:undoCompleted',
+                                    playerId: rec.playerId,
+                                    mode: 'previousBid',
+                                  })
+                                }
+                                title="Undo winning bid and restore previous bid"
+                                className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20"
+                              >
+                                <Undo2 className="h-3 w-3" />
+                                Undo Bid
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSend({
+                                  type: 'lot:undoCompleted',
+                                  playerId: rec.playerId,
+                                  mode: 'reopenLot',
+                                })
+                              }
+                              title={
+                                rec.outcome === 'sold'
+                                  ? 'Reopen player lot with bids intact'
+                                  : 'Undo unsold and bring back to block'
+                              }
+                              className="rounded border border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white"
+                            >
+                              {rec.outcome === 'sold' ? 'Reopen' : 'Undo'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      {rec.bidHistory.length > 0 && (
+                        <div className="flex flex-wrap gap-1 text-[10px] text-slate-400">
+                          {rec.bidHistory.slice(-4).map((b) => (
+                            <span
+                              key={b.id}
+                              className="rounded bg-[#0B1120] px-1.5 py-0.5 font-mono tabular-nums text-slate-300"
+                            >
+                              {teamMap[b.teamId]?.shortCode ?? b.teamId} {b.amount}
+                            </span>
+                          ))}
+                        </div>
                       )}
                     </li>
                   );

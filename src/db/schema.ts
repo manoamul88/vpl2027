@@ -83,8 +83,22 @@ export const auctionMeta = pgTable('auction_meta', {
   currentBid: integer('current_bid').notNull().default(0),
   highestBidderTeamId: text('highest_bidder_team_id'),
   bidHistory: jsonb('bid_history').$type<BidEvent[]>().notNull(),
+  lotDurationSeconds: integer('lot_duration_seconds').notNull().default(25),
   unsoldIds: jsonb('unsold_ids').$type<string[]>().notNull(),
   activityFeed: jsonb('activity_feed').$type<ActivityLogItem[]>().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+export const completedBiddingRecords = pgTable('completed_bidding_records', {
+  playerId: text('player_id').primaryKey(),
+  lotNumber: integer('lot_number').notNull().default(0),
+  outcome: text('outcome').notNull(),
+  winningTeamId: text('winning_team_id'),
+  finalPrice: integer('final_price').notNull().default(0),
+  openingBid: integer('opening_bid').notNull().default(0),
+  bidCount: integer('bid_count').notNull().default(0),
+  bidHistoryJson: jsonb('bid_history_json').$type<BidEvent[]>().notNull(),
+  completedAtMs: bigint('completed_at_ms', { mode: 'number' }).notNull(),
   updatedAt: timestamp('updated_at').defaultNow(),
 });
 

@@ -4,6 +4,18 @@ import { buildTeamMap, getPlayersMap } from '../shared/stateHelpers.ts';
 
 export const MIN_SQUAD_QUOTA = 5;
 export const MAX_SQUAD_QUOTA = 8;
+export const INITIAL_LOT_CLOCK_SECONDS = 25;
+export const MAX_LOT_CLOCK_SECONDS = 300;
+
+export function formatAuctionClock(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  if (safe >= 60) {
+    const mins = Math.floor(safe / 60);
+    const secs = safe % 60;
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(safe).padStart(2, '0')}s`;
+}
 
 export const VPL_CREST_IMAGE =
   '/assets/aistudio/WhatsApp_Image_2026-12-17_at_17.52.08_b41667ec.jpeg';
@@ -62,7 +74,11 @@ export function validateBidClient(
   if (!state.currentPlayerId || !playersMap[state.currentPlayerId]) {
     return { valid: false, reason: 'No player currently on the block.' };
   }
-  if (state.lotStatus !== 'idle' && state.lotStatus !== 'live') {
+  if (
+    state.lotStatus !== 'idle' &&
+    state.lotStatus !== 'live' &&
+    state.lotStatus !== 'paused'
+  ) {
     return { valid: false, reason: 'Bidding is closed for this lot.' };
   }
   if (state.soldRecords[state.currentPlayerId]) {

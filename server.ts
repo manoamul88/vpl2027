@@ -11,7 +11,9 @@ import type {
   ActivityLogItem,
   AuctionState,
   BattingStyle,
+  BidEvent,
   ClientWsMessage,
+  CompletedBiddingRecord,
   PlayerRole,
   PlayerTier,
   ServerWsMessage,
@@ -34,6 +36,7 @@ import {
 } from './src/shared/stateHelpers.ts';
 import {
   createViewerAccount,
+  deleteCompletedBiddingRecordsInDb,
   deletePlayersInDb,
   deleteSoldRecordsInDb,
   findViewerByIdentifier,
@@ -46,6 +49,7 @@ import {
   saveAuctionMetaInDb,
   saveMediaAssetInDb,
   seedFullStateInDb,
+  upsertCompletedBiddingRecordInDb,
   upsertFirebaseUser,
   upsertPlayerInDb,
   upsertSoldRecordInDb,
@@ -65,6 +69,7 @@ export const MIN_SQUAD_QUOTA = 5;
 export const MAX_SQUAD_QUOTA = 8;
 const INITIAL_LOT_SECONDS = 25;
 const BID_RESET_SECONDS = 15;
+const MAX_LOT_SECONDS = 300;
 
 interface StoredAdminAuth {
   username: string;
@@ -200,7 +205,9 @@ function createInitialState(): AuctionState {
     bidHistory: [],
     lotEndsAt: null,
     remainingSecondsOnPause: null,
+    lotDurationSeconds: INITIAL_LOT_SECONDS,
     soldRecords: {},
+    completedRecords: {},
     unsoldIds: [],
     teamBudgets,
     activityFeed: [
@@ -526,14 +533,27 @@ async function startServer() {
       return `${team.name} has already reached the maximum squad quota of ${MAX_SQUAD_QUOTA}.`;
     }
 
+    const nowMs = Date.now();
     const soldRecord = {
       playerId,
       teamId: winnerId,
       price: currentState.currentBid,
       lotNumber: currentState.currentLotIndex + 1,
-      timestamp: Date.now(),
+      timestamp: nowMs,
+    };
+    const completedRecord: CompletedBiddingRecord = {
+      playerId,
+      lotNumber: currentState.currentLotIndex + 1,
+      outcome: 'sold',
+      winningTeamId: winnerId,
+      finalPrice: currentState.currentBid,
+      openingBid: currentState.bidHistory[0]?.amount ?? currentState.currentBid,
+      bidCount: currentState.bidHistory.length,
+      bidHistory: currentState.bidHistory.map((b) => ({ ...b })),
+      completedAt: nowMs,
     };
     currentState.soldRecords[playerId] = soldRecord;
+    currentState.completedRecords[playerId] = completedRecord;
     recomputeTeamBudgets(currentState);
     currentState.unsoldIds = currentState.unsoldIds.filter((id) => id !== playerId);
     currentState.lotStatus = 'sold';
@@ -549,6 +569,7 @@ async function startServer() {
 
     enqueueDbWrite(async () => {
       await upsertSoldRecordInDb(soldRecord);
+      await upsertCompletedBiddingRecordInDb(completedRecord);
       await saveAuctionMetaInDb(currentState);
     });
     return null;
@@ -561,6 +582,18 @@ async function startServer() {
     if (!currentState.unsoldIds.includes(playerId) && !currentState.soldRecords[playerId]) {
       currentState.unsoldIds.push(playerId);
     }
+    const completedRecord: CompletedBiddingRecord = {
+      playerId,
+      lotNumber: currentState.currentLotIndex + 1,
+      outcome: 'unsold',
+      winningTeamId: null,
+      finalPrice: 0,
+      openingBid: currentState.bidHistory[0]?.amount ?? 0,
+      bidCount: currentState.bidHistory.length,
+      bidHistory: currentState.bidHistory.map((b) => ({ ...b })),
+      completedAt: Date.now(),
+    };
+    currentState.completedRecords[playerId] = completedRecord;
     currentState.lotStatus = 'unsold';
     currentState.lotEndsAt = null;
     currentState.remainingSecondsOnPause = null;
@@ -571,6 +604,7 @@ async function startServer() {
     });
 
     enqueueDbWrite(async () => {
+      await upsertCompletedBiddingRecordInDb(completedRecord);
       await saveAuctionMetaInDb(currentState);
     });
     return null;
@@ -582,15 +616,21 @@ async function startServer() {
       currentState.lotStatus = 'completed';
       currentState.currentPlayerId = null;
       currentState.lotEndsAt = null;
+      currentState.lotDurationSeconds = INITIAL_LOT_SECONDS;
       return;
     }
+    const existingSale = currentState.soldRecords[targetId];
+    const existingCompleted = currentState.completedRecords[targetId];
     currentState.currentLotIndex = lotIndex;
     currentState.currentPlayerId = targetId;
-    currentState.currentBid = 0;
-    currentState.highestBidderTeamId = null;
-    currentState.bidHistory = [];
+    currentState.currentBid = existingSale ? existingSale.price : 0;
+    currentState.highestBidderTeamId = existingSale ? existingSale.teamId : null;
+    currentState.bidHistory = existingCompleted?.bidHistory
+      ? existingCompleted.bidHistory.map((b) => ({ ...b }))
+      : [];
     currentState.remainingSecondsOnPause = null;
-    if (currentState.soldRecords[targetId]) {
+    currentState.lotDurationSeconds = INITIAL_LOT_SECONDS;
+    if (existingSale) {
       currentState.lotStatus = 'sold';
       currentState.lotEndsAt = null;
     } else if (currentState.unsoldIds.includes(targetId)) {
@@ -724,7 +764,11 @@ async function startServer() {
             sendError(ws, 'No active player on the auction block.');
             return;
           }
-          if (currentState.lotStatus !== 'idle' && currentState.lotStatus !== 'live') {
+          if (
+            currentState.lotStatus !== 'idle' &&
+            currentState.lotStatus !== 'live' &&
+            currentState.lotStatus !== 'paused'
+          ) {
             sendError(ws, 'Bidding is only permitted when a lot is live or ready on the block.');
             return;
           }
@@ -790,6 +834,8 @@ async function startServer() {
             return;
           }
 
+          const wasPaused = currentState.lotStatus === 'paused';
+          const pausedSec = currentState.remainingSecondsOnPause ?? INITIAL_LOT_SECONDS;
           currentState.lotStatus = 'live';
           currentState.currentBid = numericAmount;
           currentState.highestBidderTeamId = teamId;
@@ -800,8 +846,19 @@ async function startServer() {
             timestamp: Date.now(),
           });
 
-          const minClockEnd = Date.now() + BID_RESET_SECONDS * 1000;
-          currentState.lotEndsAt = Math.max(currentState.lotEndsAt ?? 0, minClockEnd);
+          const nowMs = Date.now();
+          const minClockEnd = nowMs + BID_RESET_SECONDS * 1000;
+          if (wasPaused) {
+            currentState.lotEndsAt = Math.max(nowMs + pausedSec * 1000, minClockEnd);
+            currentState.remainingSecondsOnPause = null;
+          } else {
+            currentState.lotEndsAt = Math.max(currentState.lotEndsAt ?? 0, minClockEnd);
+          }
+          const activeSecLeft = Math.ceil((currentState.lotEndsAt - nowMs) / 1000);
+          currentState.lotDurationSeconds = Math.max(
+            currentState.lotDurationSeconds ?? INITIAL_LOT_SECONDS,
+            activeSecLeft
+          );
 
           const player = currentState.players[currentState.currentPlayerId];
           pushActivity(currentState, {
@@ -816,8 +873,54 @@ async function startServer() {
         }
 
         case 'bid:undo': {
+          if (currentState.lotStatus === 'sold' && currentState.currentPlayerId) {
+            const pid = currentState.currentPlayerId;
+            const player = currentState.players[pid];
+            const existingSale = currentState.soldRecords[pid];
+            const completedRec = currentState.completedRecords[pid];
+            const priorBids: BidEvent[] = completedRec?.bidHistory?.length
+              ? completedRec.bidHistory.map((b) => ({ ...b }))
+              : existingSale
+                ? [
+                    {
+                      id: `bid-restored-${Date.now()}`,
+                      teamId: existingSale.teamId,
+                      amount: existingSale.price,
+                      timestamp: existingSale.timestamp,
+                    },
+                  ]
+                : currentState.bidHistory.map((b) => ({ ...b }));
+
+            const removed = priorBids.pop();
+            delete currentState.soldRecords[pid];
+            delete currentState.completedRecords[pid];
+            currentState.unsoldIds = currentState.unsoldIds.filter((id) => id !== pid);
+            recomputeTeamBudgets(currentState);
+
+            const prev = priorBids[priorBids.length - 1];
+            currentState.bidHistory = priorBids;
+            currentState.currentBid = prev ? prev.amount : 0;
+            currentState.highestBidderTeamId = prev ? prev.teamId : null;
+            currentState.lotStatus = 'paused';
+            currentState.remainingSecondsOnPause = INITIAL_LOT_SECONDS;
+            currentState.lotDurationSeconds = INITIAL_LOT_SECONDS;
+            currentState.lotEndsAt = null;
+
+            pushActivity(currentState, {
+              type: 'admin',
+              message: `Final bid${removed ? ` of ${removed.amount} PTS (${teamMap[removed.teamId]?.shortCode ?? removed.teamId})` : ''} undone for ${player?.name ?? pid}${prev ? ` — restored previous bid of ${prev.amount} PTS (${teamMap[prev.teamId]?.shortCode ?? prev.teamId})` : ''}.`,
+            });
+            enqueueDbWrite(async () => {
+              await deleteSoldRecordsInDb([pid]);
+              await deleteCompletedBiddingRecordsInDb([pid]);
+              await saveAuctionMetaInDb(currentState);
+            });
+            broadcastState(currentState);
+            break;
+          }
+
           if (currentState.lotStatus !== 'live' && currentState.lotStatus !== 'paused') {
-            sendError(ws, 'Can only undo bids on an active lot.');
+            sendError(ws, 'Can only undo bids on an active or recently hammered lot.');
             return;
           }
           if (currentState.bidHistory.length === 0) {
@@ -829,7 +932,10 @@ async function startServer() {
           currentState.currentBid = prev ? prev.amount : 0;
           currentState.highestBidderTeamId = prev ? prev.teamId : null;
           if (currentState.lotStatus === 'live') {
-            currentState.lotEndsAt = Date.now() + BID_RESET_SECONDS * 1000;
+            currentState.lotEndsAt = Math.max(
+              currentState.lotEndsAt ?? 0,
+              Date.now() + BID_RESET_SECONDS * 1000
+            );
           }
           pushActivity(currentState, {
             type: 'system',
@@ -885,6 +991,67 @@ async function startServer() {
           currentState.lotStatus = 'live';
           currentState.lotEndsAt = Date.now() + secs * 1000;
           currentState.remainingSecondsOnPause = null;
+          currentState.lotDurationSeconds = Math.max(
+            currentState.lotDurationSeconds ?? INITIAL_LOT_SECONDS,
+            secs
+          );
+          enqueueDbWrite(() => saveAuctionMetaInDb(currentState));
+          broadcastState(currentState);
+          break;
+        }
+
+        case 'lot:extendClock': {
+          if (!currentState.currentPlayerId || !currentState.players[currentState.currentPlayerId]) {
+            sendError(ws, 'No active player on the block.');
+            return;
+          }
+          if (
+            currentState.lotStatus !== 'idle' &&
+            currentState.lotStatus !== 'live' &&
+            currentState.lotStatus !== 'paused'
+          ) {
+            sendError(ws, 'Clock can only be increased when a player is brought to bid.');
+            return;
+          }
+
+          const nowMs = Date.now();
+          const currentRemaining =
+            currentState.lotStatus === 'paused'
+              ? (currentState.remainingSecondsOnPause ?? INITIAL_LOT_SECONDS)
+              : currentState.lotStatus === 'live' && currentState.lotEndsAt !== null
+                ? Math.max(0, Math.ceil((currentState.lotEndsAt - nowMs) / 1000))
+                : INITIAL_LOT_SECONDS;
+
+          let nextSeconds: number;
+          if (typeof msg.setSeconds === 'number' && Number.isFinite(msg.setSeconds)) {
+            nextSeconds = Math.min(MAX_LOT_SECONDS, Math.max(10, Math.round(msg.setSeconds)));
+          } else {
+            const add =
+              typeof msg.addSeconds === 'number' && Number.isFinite(msg.addSeconds)
+                ? Math.round(msg.addSeconds)
+                : 60;
+            nextSeconds = Math.min(MAX_LOT_SECONDS, Math.max(10, currentRemaining + add));
+          }
+
+          currentState.lotDurationSeconds = Math.max(INITIAL_LOT_SECONDS, nextSeconds);
+
+          if (currentState.lotStatus === 'paused') {
+            currentState.remainingSecondsOnPause = nextSeconds;
+            currentState.lotEndsAt = null;
+          } else {
+            currentState.lotStatus = 'live';
+            currentState.lotEndsAt = nowMs + nextSeconds * 1000;
+            currentState.remainingSecondsOnPause = null;
+          }
+
+          const p = currentState.players[currentState.currentPlayerId];
+          const mins = Math.floor(nextSeconds / 60);
+          const secs = nextSeconds % 60;
+          const label = mins > 0 ? `${mins}m ${String(secs).padStart(2, '0')}s` : `${nextSeconds}s`;
+          pushActivity(currentState, {
+            type: 'system',
+            message: `Auctioneer set bidding clock to ${label} for ${p?.name ?? currentState.currentPlayerId}.`,
+          });
           enqueueDbWrite(() => saveAuctionMetaInDb(currentState));
           broadcastState(currentState);
           break;
@@ -914,6 +1081,110 @@ async function startServer() {
             sendError(ws, err);
             return;
           }
+          broadcastState(currentState);
+          break;
+        }
+
+        case 'lot:undoCompleted': {
+          const { playerId, mode } = msg;
+          const player = currentState.players[playerId];
+          if (!player) {
+            sendError(ws, 'Player record not found.');
+            return;
+          }
+          const existingSale = currentState.soldRecords[playerId];
+          const isUnsold = currentState.unsoldIds.includes(playerId);
+          const completedRec = currentState.completedRecords[playerId];
+          if (!existingSale && !isUnsold && !completedRec) {
+            sendError(ws, `${player.name} does not have a completed bidding record to undo.`);
+            return;
+          }
+
+          if (
+            mode !== 'returnToPending' &&
+            currentState.currentPlayerId &&
+            currentState.currentPlayerId !== playerId &&
+            currentState.lotStatus === 'live' &&
+            currentState.bidHistory.length > 0
+          ) {
+            sendError(
+              ws,
+              'Pause, hammer, or finish the current live lot before bringing a previous completed player back to the block.'
+            );
+            return;
+          }
+
+          const priorBids: BidEvent[] = completedRec?.bidHistory?.length
+            ? completedRec.bidHistory.map((b) => ({ ...b }))
+            : existingSale
+              ? [
+                  {
+                    id: `bid-restored-${Date.now()}`,
+                    teamId: existingSale.teamId,
+                    amount: existingSale.price,
+                    timestamp: existingSale.timestamp,
+                  },
+                ]
+              : currentState.currentPlayerId === playerId
+                ? currentState.bidHistory.map((b) => ({ ...b }))
+                : [];
+
+          delete currentState.soldRecords[playerId];
+          delete currentState.completedRecords[playerId];
+          currentState.unsoldIds = currentState.unsoldIds.filter((id) => id !== playerId);
+          recomputeTeamBudgets(currentState);
+
+          if (mode === 'returnToPending') {
+            if (currentState.currentPlayerId === playerId) {
+              currentState.lotStatus = 'idle';
+              currentState.currentBid = 0;
+              currentState.highestBidderTeamId = null;
+              currentState.bidHistory = [];
+              currentState.lotEndsAt = null;
+              currentState.remainingSecondsOnPause = null;
+              currentState.lotDurationSeconds = INITIAL_LOT_SECONDS;
+            }
+            pushActivity(currentState, {
+              type: 'admin',
+              teamId: existingSale?.teamId,
+              message: `Auctioneer undid ${existingSale ? `sale (${existingSale.price} PTS)` : 'unsold status'} for ${player.name} and returned them to Pending pool.`,
+            });
+          } else {
+            const poolIdx = currentState.auctionPoolIds.indexOf(playerId);
+            if (poolIdx !== -1) {
+              currentState.currentLotIndex = poolIdx;
+            }
+            currentState.currentPlayerId = playerId;
+
+            if (mode === 'previousBid' && priorBids.length > 0) {
+              priorBids.pop();
+            }
+
+            const prevTop = priorBids[priorBids.length - 1];
+            currentState.bidHistory = priorBids;
+            currentState.currentBid = prevTop ? prevTop.amount : 0;
+            currentState.highestBidderTeamId = prevTop ? prevTop.teamId : null;
+            currentState.lotStatus = 'paused';
+            currentState.remainingSecondsOnPause = INITIAL_LOT_SECONDS;
+            currentState.lotDurationSeconds = INITIAL_LOT_SECONDS;
+            currentState.lotEndsAt = null;
+
+            pushActivity(currentState, {
+              type: 'admin',
+              teamId: prevTop?.teamId ?? existingSale?.teamId,
+              amount: prevTop?.amount,
+              message:
+                mode === 'previousBid'
+                  ? `Auctioneer undid final bid for ${player.name}${prevTop ? ` — restored previous bid of ${prevTop.amount} PTS (${teamMap[prevTop.teamId]?.shortCode ?? prevTop.teamId})` : ' — cleared to 0 bids'} (clock paused).`
+                  : `Auctioneer reopened ${player.name} on the block${prevTop ? ` at ${prevTop.amount} PTS (${teamMap[prevTop.teamId]?.shortCode ?? prevTop.teamId})` : ''} (clock paused).`,
+            });
+          }
+
+          enqueueDbWrite(async () => {
+            await deleteSoldRecordsInDb([playerId]);
+            await deleteCompletedBiddingRecordsInDb([playerId]);
+            await saveAuctionMetaInDb(currentState);
+          });
           broadcastState(currentState);
           break;
         }
@@ -1021,7 +1292,9 @@ async function startServer() {
           currentState.bidHistory = fresh.bidHistory;
           currentState.lotEndsAt = fresh.lotEndsAt;
           currentState.remainingSecondsOnPause = fresh.remainingSecondsOnPause;
+          currentState.lotDurationSeconds = fresh.lotDurationSeconds;
           currentState.soldRecords = fresh.soldRecords;
+          currentState.completedRecords = fresh.completedRecords;
           currentState.unsoldIds = fresh.unsoldIds;
           currentState.teamBudgets = fresh.teamBudgets;
           currentState.activityFeed = fresh.activityFeed;
@@ -1582,6 +1855,7 @@ async function startServer() {
 
         delete currentState.players[playerId];
         delete currentState.soldRecords[playerId];
+        delete currentState.completedRecords[playerId];
         currentState.unsoldIds = currentState.unsoldIds.filter((id) => id !== playerId);
         currentState.auctionPoolIds = currentState.auctionPoolIds.filter((id) => id !== playerId);
         recomputeTeamBudgets(currentState);
@@ -1726,17 +2000,38 @@ async function startServer() {
       }
 
       const lotIdx = currentState.auctionPoolIds.indexOf(playerId);
+      const nowMs = Date.now();
       const record = {
         playerId,
         teamId,
         price: numericPrice,
         lotNumber: lotIdx >= 0 ? lotIdx + 1 : 0,
-        timestamp: Date.now(),
+        timestamp: nowMs,
+      };
+      const completedRec: CompletedBiddingRecord = {
+        playerId,
+        lotNumber: record.lotNumber,
+        outcome: 'sold',
+        winningTeamId: teamId,
+        finalPrice: numericPrice,
+        openingBid: numericPrice,
+        bidCount: 1,
+        bidHistory: [
+          {
+            id: `bid-assign-${nowMs}`,
+            teamId,
+            amount: numericPrice,
+            timestamp: nowMs,
+          },
+        ],
+        completedAt: nowMs,
       };
       await runDbMutation(async () => {
         await upsertSoldRecordInDb(record);
+        await upsertCompletedBiddingRecordInDb(completedRec);
 
         currentState.soldRecords[playerId] = record;
+        currentState.completedRecords[playerId] = completedRec;
         currentState.unsoldIds = currentState.unsoldIds.filter((id) => id !== playerId);
         recomputeTeamBudgets(currentState);
 
@@ -1744,6 +2039,7 @@ async function startServer() {
           currentState.lotStatus = 'sold';
           currentState.currentBid = numericPrice;
           currentState.highestBidderTeamId = teamId;
+          currentState.bidHistory = completedRec.bidHistory.map((b) => ({ ...b }));
           currentState.lotEndsAt = null;
         }
 
@@ -1779,7 +2075,9 @@ async function startServer() {
 
       await runDbMutation(async () => {
         await deleteSoldRecordsInDb([playerId]);
+        await deleteCompletedBiddingRecordsInDb([playerId]);
         delete currentState.soldRecords[playerId];
+        delete currentState.completedRecords[playerId];
         recomputeTeamBudgets(currentState);
 
         pushActivity(currentState, {
@@ -1837,8 +2135,10 @@ async function startServer() {
 
       await runDbMutation(async () => {
         await deleteSoldRecordsInDb(idsToRelease);
+        await deleteCompletedBiddingRecordsInDb(idsToRelease);
         for (const pid of idsToRelease) {
           delete currentState.soldRecords[pid];
+          delete currentState.completedRecords[pid];
         }
 
         recomputeTeamBudgets(currentState);
@@ -1905,6 +2205,7 @@ async function startServer() {
         for (const pid of targetIds) {
           delete currentState.players[pid];
           delete currentState.soldRecords[pid];
+          delete currentState.completedRecords[pid];
         }
 
         currentState.unsoldIds = currentState.unsoldIds.filter((id) => !removeSet.has(id));
@@ -2110,12 +2411,14 @@ async function startServer() {
           for (const p of validated) nextPlayersMap[p.id] = p;
           currentState.players = nextPlayersMap;
           currentState.soldRecords = {};
+          currentState.completedRecords = {};
           currentState.unsoldIds = [];
           currentState.bidHistory = [];
           currentState.currentBid = 0;
           currentState.highestBidderTeamId = null;
           currentState.lotEndsAt = null;
           currentState.remainingSecondsOnPause = null;
+          currentState.lotDurationSeconds = INITIAL_LOT_SECONDS;
           currentState.auctionPoolIds = validated.map((p) => p.id);
           currentState.currentLotIndex = 0;
           currentState.currentPlayerId = currentState.auctionPoolIds[0] ?? null;

@@ -15,8 +15,10 @@ import type { AuctionState } from '../shared/types.ts';
 import { PLAYER_BASE_POINTS, TEAM_TOTAL_BUDGET } from '../shared/vplData.ts';
 import { buildTeamMap, getPlayersMap, getTeamsList } from '../shared/stateHelpers.ts';
 import {
+  INITIAL_LOT_CLOCK_SECONDS,
   MIN_SQUAD_QUOTA,
   VPL_CREST_IMAGE,
+  formatAuctionClock,
   getPlayerPortrait,
 } from '../lib/auctionMath.ts';
 import type { ConnectionStatus } from '../hooks/useAuctionSocket.ts';
@@ -95,14 +97,19 @@ export function BroadcastStage({
     return Math.max(0, Math.ceil((state.lotEndsAt - (nowMs + clockOffsetMs)) / 1000));
   }, [state.lotStatus, state.lotEndsAt, state.remainingSecondsOnPause, nowMs, clockOffsetMs]);
 
+  const totalClockSeconds = Math.max(
+    INITIAL_LOT_CLOCK_SECONDS,
+    state.lotDurationSeconds ?? INITIAL_LOT_CLOCK_SECONDS
+  );
+
   const clockProgressPct = useMemo(() => {
     if (state.lotStatus === 'paused') {
-      return Math.min(100, ((state.remainingSecondsOnPause ?? 0) / 25) * 100);
+      return Math.min(100, ((state.remainingSecondsOnPause ?? 0) / totalClockSeconds) * 100);
     }
     if (state.lotStatus !== 'live' || state.lotEndsAt === null) return 0;
     const ms = Math.max(0, state.lotEndsAt - (nowMs + clockOffsetMs));
-    return Math.min(100, (ms / 25000) * 100);
-  }, [state.lotStatus, state.lotEndsAt, state.remainingSecondsOnPause, nowMs, clockOffsetMs]);
+    return Math.min(100, (ms / (totalClockSeconds * 1000)) * 100);
+  }, [state.lotStatus, state.lotEndsAt, state.remainingSecondsOnPause, totalClockSeconds, nowMs, clockOffsetMs]);
 
   const soldCount = Object.keys(state.soldRecords).length;
 
@@ -349,7 +356,7 @@ export function BroadcastStage({
                         />
                         <span>
                           {state.lotStatus === 'live' || state.lotStatus === 'paused'
-                            ? `${String(remainingSeconds).padStart(2, '0')}s`
+                            ? formatAuctionClock(remainingSeconds)
                             : state.lotStatus === 'sold'
                               ? 'SOLD'
                               : state.lotStatus === 'unsold'

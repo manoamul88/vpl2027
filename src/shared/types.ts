@@ -63,6 +63,18 @@ export interface SoldRecord {
   timestamp: number;
 }
 
+export interface CompletedBiddingRecord {
+  playerId: string;
+  lotNumber: number;
+  outcome: 'sold' | 'unsold';
+  winningTeamId: string | null;
+  finalPrice: number;
+  openingBid: number;
+  bidCount: number;
+  bidHistory: BidEvent[];
+  completedAt: number;
+}
+
 export interface ActivityLogItem {
   id: string;
   type: 'bid' | 'sold' | 'unsold' | 'system' | 'pool' | 'admin';
@@ -91,7 +103,9 @@ export interface AuctionState {
   bidHistory: BidEvent[];
   lotEndsAt: number | null;
   remainingSecondsOnPause: number | null;
+  lotDurationSeconds?: number;
   soldRecords: Record<string, SoldRecord>;
+  completedRecords: Record<string, CompletedBiddingRecord>;
   unsoldIds: string[];
   teamBudgets: Record<string, TeamAuctionSnapshot>;
   activityFeed: ActivityLogItem[];
@@ -106,8 +120,14 @@ export type ClientWsMessage =
   | { type: 'lot:start'; lotIndex?: number }
   | { type: 'lot:pause' }
   | { type: 'lot:resume' }
+  | { type: 'lot:extendClock'; addSeconds?: number; setSeconds?: number }
   | { type: 'lot:hammerSold' }
   | { type: 'lot:markUnsold' }
+  | {
+      type: 'lot:undoCompleted';
+      playerId: string;
+      mode: 'previousBid' | 'reopenLot' | 'returnToPending';
+    }
   | { type: 'lot:next' }
   | { type: 'lot:reauctionUnsold' }
   | { type: 'pool:swapPlayer'; addPlayerId: string; removePlayerId: string }
