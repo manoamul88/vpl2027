@@ -331,10 +331,12 @@ async function startServer() {
     if (state) return state;
     if (!initPromise) {
       initPromise = (async () => {
-        const [loadedState, dbAdmin] = await Promise.all([
-          loadOrSeedAuctionState(createInitialState, recomputeTeamBudgets, INITIAL_LOT_SECONDS),
-          getAdminCredentialsFromDb(),
-        ]);
+        const dbAdmin = await getAdminCredentialsFromDb();
+        const loadedState = await loadOrSeedAuctionState(
+          createInitialState,
+          recomputeTeamBudgets,
+          INITIAL_LOT_SECONDS
+        );
         if (dbAdmin) {
           claimedAdminAuth = dbAdmin;
         } else {
@@ -1404,7 +1406,8 @@ async function startServer() {
 
     try {
       await ensureInitialized();
-    } catch {
+    } catch (error) {
+      console.error('Auth setup ensureInitialized failed:', error);
       res.status(500).json({ error: 'Database connection unavailable.' });
       return;
     }
@@ -1454,7 +1457,8 @@ async function startServer() {
 
     try {
       await ensureInitialized();
-    } catch {
+    } catch (error) {
+      console.error('Auth login ensureInitialized failed:', error);
       res.status(500).json({ error: 'Database connection unavailable.' });
       return;
     }

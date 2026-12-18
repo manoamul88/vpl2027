@@ -30,7 +30,7 @@ export default function App() {
   const [adminUsername, setAdminUsername] = useState<string>('admin');
   const [sessionRole, setSessionRole] = useState<UserSessionRole>('viewer');
 
-  const refreshAuthStatus = useCallback(async () => {
+  const refreshAuthStatus = useCallback(async (retryAttempt = 0) => {
     try {
       const resp = await fetch('/api/auth/status');
       if (resp.ok) {
@@ -38,10 +38,17 @@ export default function App() {
         if (data.mode === 'setup' || data.mode === 'login') {
           setAuthMode(data.mode);
         }
+        setCheckingAuth(false);
+        return;
       }
     } catch {
-      // Keep default mode
-    } finally {
+      // Transient cold-start error handled below
+    }
+    if (retryAttempt < 2) {
+      window.setTimeout(() => {
+        void refreshAuthStatus(retryAttempt + 1);
+      }, 2500);
+    } else {
       setCheckingAuth(false);
     }
   }, []);
