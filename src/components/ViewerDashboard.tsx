@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Clock, Gavel, LogOut, Search, Users } from 'lucide-react';
+import { Clock, Gavel, Hand, LogOut, Search, Users } from 'lucide-react';
 import type { AuctionState, PlayerRole } from '../shared/types.ts';
 import { PLAYER_BASE_POINTS, TEAM_TOTAL_BUDGET } from '../shared/vplData.ts';
 import { buildTeamMap, getPlayersList, getPlayersMap, getTeamsList } from '../shared/stateHelpers.ts';
@@ -12,6 +12,7 @@ import {
   getPlayerPortrait,
 } from '../lib/auctionMath.ts';
 import type { ConnectionStatus } from '../hooks/useAuctionSocket.ts';
+import { LiveRaisedHandsStrip, TeamCrestObject } from './LiveRaisedHandsStrip.tsx';
 import { LotStatusStamp } from './LotStatusStamp.tsx';
 
 interface ViewerDashboardProps {
@@ -462,6 +463,14 @@ export function ViewerDashboard({
                             </div>
                           )}
                         </div>
+
+                        <LiveRaisedHandsStrip
+                          teams={teams}
+                          raisedHandTeamIds={state.raisedHandTeamIds}
+                          highestBidderTeamId={state.highestBidderTeamId}
+                          currentBid={state.currentBid}
+                          lotStatus={state.lotStatus}
+                        />
                       </div>
                     </div>
                   </>
@@ -666,10 +675,14 @@ export function ViewerDashboard({
                           <td className="px-3 py-2.5 text-xs font-medium">
                             {isOnBlock && state.lotStatus === 'live' ? (
                               <span className="text-amber-400">Live Bidding Now</span>
+                            ) : isOnBlock && state.lotStatus === 'paused' ? (
+                              <span className="text-amber-300">Paused on Block</span>
                             ) : sale ? (
                               <span className="text-emerald-400">Sold</span>
                             ) : isUnsold ? (
                               <span className="text-rose-400">Unsold</span>
+                            ) : isOnBlock ? (
+                              <span className="text-sky-300">Ready on Block</span>
                             ) : inPool ? (
                               <span className="text-sky-400">Upcoming Lot</span>
                             ) : (
@@ -682,11 +695,40 @@ export function ViewerDashboard({
                                 {completed.bidCount} {completed.bidCount === 1 ? 'bid' : 'bids'}
                                 {completed.openingBid > 0 ? ` · Open ${completed.openingBid}` : ''}
                               </span>
-                            ) : isOnBlock && state.bidHistory.length > 0 ? (
-                              <span className="text-amber-300">
-                                {state.bidHistory.length} live{' '}
-                                {state.bidHistory.length === 1 ? 'bid' : 'bids'}
-                              </span>
+                            ) : isOnBlock ? (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {(state.raisedHandTeamIds ?? []).length > 0 ? (
+                                  <>
+                                    {(state.raisedHandTeamIds ?? []).map((tid) => {
+                                      const t = teamMap[tid];
+                                      if (!t) return null;
+                                      const isLeader = state.highestBidderTeamId === tid;
+                                      return (
+                                        <span
+                                          key={tid}
+                                          title={`${t.name} raising hand`}
+                                          className={`animate-vpl-paddle-lift inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-semibold ${
+                                            isLeader
+                                              ? 'border-amber-500/80 bg-amber-500/15 text-amber-300'
+                                              : 'border-slate-700 bg-slate-900 text-slate-200'
+                                          }`}
+                                        >
+                                          <TeamCrestObject team={t} size="xs" />
+                                          <span>{t.shortCode}</span>
+                                          <Hand className="h-3 w-3 animate-vpl-hand-wave text-amber-400" />
+                                        </span>
+                                      );
+                                    })}
+                                  </>
+                                ) : state.bidHistory.length > 0 ? (
+                                  <span className="text-amber-300">
+                                    {state.bidHistory.length} live{' '}
+                                    {state.bidHistory.length === 1 ? 'bid' : 'bids'}
+                                  </span>
+                                ) : (
+                                  'On the block'
+                                )}
+                              </div>
                             ) : (
                               '—'
                             )}

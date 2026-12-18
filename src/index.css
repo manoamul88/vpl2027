@@ -145,6 +145,38 @@
   animation: vplSoldFlashIn 550ms ease-out forwards;
 }
 
+@keyframes vplPaddleLift {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.92);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes vplHandRaiseWave {
+  0%, 100% {
+    transform: translateY(1px) rotate(-6deg);
+  }
+  50% {
+    transform: translateY(-3px) rotate(8deg);
+  }
+}
+
+.animate-vpl-paddle-lift {
+  animation: vplPaddleLift 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-vpl-hand-wave {
+  animation: vplHandRaiseWave 1.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

@@ -4,6 +4,7 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  Hand,
   Maximize2,
   Minimize2,
   Monitor,
@@ -22,6 +23,7 @@ import {
   getPlayerPortrait,
 } from '../lib/auctionMath.ts';
 import type { ConnectionStatus } from '../hooks/useAuctionSocket.ts';
+import { LiveRaisedHandsStrip, TeamCrestObject } from './LiveRaisedHandsStrip.tsx';
 import { LotStatusStamp } from './LotStatusStamp.tsx';
 
 interface BroadcastStageProps {
@@ -458,6 +460,15 @@ export function BroadcastStage({
                       </div>
                     )}
                   </div>
+
+                  <LiveRaisedHandsStrip
+                    teams={teams}
+                    raisedHandTeamIds={state.raisedHandTeamIds}
+                    highestBidderTeamId={state.highestBidderTeamId}
+                    currentBid={state.currentBid}
+                    lotStatus={state.lotStatus}
+                    size="lg"
+                  />
                 </div>
               </div>
             ) : (
@@ -604,21 +615,23 @@ export function BroadcastStage({
           {teams.map((team) => {
             const snap = state.teamBudgets[team.id];
             const isLeading = state.highestBidderTeamId === team.id;
+            const isHandRaised = (state.raisedHandTeamIds ?? []).includes(team.id);
             return (
               <div
                 key={team.id}
-                className={`flex shrink-0 items-center gap-2 rounded-md border px-2.5 py-1.5 ${
+                className={`flex shrink-0 items-center gap-2 rounded-md border px-2.5 py-1.5 transition-colors ${
                   isLeading
                     ? 'border-amber-500 bg-amber-500/15 text-white'
-                    : 'border-slate-800 bg-slate-900/60 text-slate-300'
+                    : isHandRaised
+                      ? 'border-sky-400/75 bg-sky-500/15 text-white'
+                      : 'border-slate-800 bg-slate-900/60 text-slate-300'
                 }`}
               >
-                <span
-                  className="rounded px-1.5 py-0.5 text-[10px] font-bold text-white"
-                  style={{ backgroundColor: team.primaryColor }}
-                >
-                  {team.shortCode}
-                </span>
+                <TeamCrestObject team={team} size="xs" />
+                <span className="text-[11px] font-bold text-white">{team.shortCode}</span>
+                {isHandRaised && (
+                  <Hand className="h-3.5 w-3.5 animate-vpl-hand-wave text-amber-400" />
+                )}
                 <span className="font-mono font-semibold text-amber-400">
                   {snap?.remainingBudget ?? team.totalBudget}
                 </span>

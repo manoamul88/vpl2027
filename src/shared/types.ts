@@ -100,6 +100,7 @@ export interface AuctionState {
   lotStatus: LotStatus;
   currentBid: number;
   highestBidderTeamId: string | null;
+  raisedHandTeamIds?: string[];
   bidHistory: BidEvent[];
   lotEndsAt: number | null;
   remainingSecondsOnPause: number | null;
@@ -117,6 +118,8 @@ export type ClientWsMessage =
   | { type: 'auth:authenticate'; token: string }
   | { type: 'bid:place'; teamId: string; amount: number }
   | { type: 'bid:undo' }
+  | { type: 'lot:toggleRaisedHand'; teamId: string }
+  | { type: 'lot:clearRaisedHands' }
   | { type: 'lot:start'; lotIndex?: number }
   | { type: 'lot:pause' }
   | { type: 'lot:resume' }

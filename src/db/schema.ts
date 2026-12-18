@@ -82,6 +82,7 @@ export const auctionMeta = pgTable('auction_meta', {
   lotStatus: text('lot_status').notNull().default('idle'),
   currentBid: integer('current_bid').notNull().default(0),
   highestBidderTeamId: text('highest_bidder_team_id'),
+  raisedHandTeamIds: jsonb('raised_hand_team_ids').$type<string[]>().notNull().default([]),
   bidHistory: jsonb('bid_history').$type<BidEvent[]>().notNull(),
   lotDurationSeconds: integer('lot_duration_seconds').notNull().default(25),
   unsoldIds: jsonb('unsold_ids').$type<string[]>().notNull(),

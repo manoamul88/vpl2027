@@ -202,6 +202,7 @@ function createInitialState(): AuctionState {
     lotStatus: 'idle',
     currentBid: 0,
     highestBidderTeamId: null,
+    raisedHandTeamIds: [],
     bidHistory: [],
     lotEndsAt: null,
     remainingSecondsOnPause: null,
@@ -557,6 +558,7 @@ async function startServer() {
     recomputeTeamBudgets(currentState);
     currentState.unsoldIds = currentState.unsoldIds.filter((id) => id !== playerId);
     currentState.lotStatus = 'sold';
+    currentState.raisedHandTeamIds = [];
     currentState.lotEndsAt = null;
     currentState.remainingSecondsOnPause = null;
 
@@ -595,6 +597,7 @@ async function startServer() {
     };
     currentState.completedRecords[playerId] = completedRecord;
     currentState.lotStatus = 'unsold';
+    currentState.raisedHandTeamIds = [];
     currentState.lotEndsAt = null;
     currentState.remainingSecondsOnPause = null;
 
@@ -625,6 +628,7 @@ async function startServer() {
     currentState.currentPlayerId = targetId;
     currentState.currentBid = existingSale ? existingSale.price : 0;
     currentState.highestBidderTeamId = existingSale ? existingSale.teamId : null;
+    currentState.raisedHandTeamIds = [];
     currentState.bidHistory = existingCompleted?.bidHistory
       ? existingCompleted.bidHistory.map((b) => ({ ...b }))
       : [];
@@ -839,6 +843,11 @@ async function startServer() {
           currentState.lotStatus = 'live';
           currentState.currentBid = numericAmount;
           currentState.highestBidderTeamId = teamId;
+          const existingHands = currentState.raisedHandTeamIds ?? [];
+          currentState.raisedHandTeamIds = [
+            teamId,
+            ...existingHands.filter((id) => id !== teamId),
+          ];
           currentState.bidHistory.push({
             id: `bid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             teamId,
@@ -941,6 +950,46 @@ async function startServer() {
             type: 'system',
             message: `Bid of ${removed.amount} PTS (${teamMap[removed.teamId]?.shortCode ?? removed.teamId}) undone by Auctioneer.`,
           });
+          enqueueDbWrite(() => saveAuctionMetaInDb(currentState));
+          broadcastState(currentState);
+          break;
+        }
+
+        case 'lot:toggleRaisedHand': {
+          const { teamId } = msg;
+          if (!currentState.currentPlayerId || !currentState.players[currentState.currentPlayerId]) {
+            sendError(ws, 'No active player on the auction block.');
+            return;
+          }
+          if (
+            currentState.lotStatus !== 'idle' &&
+            currentState.lotStatus !== 'live' &&
+            currentState.lotStatus !== 'paused'
+          ) {
+            sendError(ws, 'Raised hands can only be toggled while a lot is active or ready.');
+            return;
+          }
+          const team = teamMap[teamId];
+          if (!team) {
+            sendError(ws, 'Unknown franchise team.');
+            return;
+          }
+          const existingHands = currentState.raisedHandTeamIds ?? [];
+          if (existingHands.includes(teamId)) {
+            currentState.raisedHandTeamIds = existingHands.filter((id) => id !== teamId);
+          } else {
+            currentState.raisedHandTeamIds = [teamId, ...existingHands];
+          }
+          enqueueDbWrite(() => saveAuctionMetaInDb(currentState));
+          broadcastState(currentState);
+          break;
+        }
+
+        case 'lot:clearRaisedHands': {
+          if (!currentState.currentPlayerId) {
+            return;
+          }
+          currentState.raisedHandTeamIds = [];
           enqueueDbWrite(() => saveAuctionMetaInDb(currentState));
           broadcastState(currentState);
           break;
@@ -1139,6 +1188,7 @@ async function startServer() {
               currentState.lotStatus = 'idle';
               currentState.currentBid = 0;
               currentState.highestBidderTeamId = null;
+              currentState.raisedHandTeamIds = [];
               currentState.bidHistory = [];
               currentState.lotEndsAt = null;
               currentState.remainingSecondsOnPause = null;
@@ -1161,9 +1211,15 @@ async function startServer() {
             }
 
             const prevTop = priorBids[priorBids.length - 1];
+            const restoredHands: string[] = [];
+            for (let idx = priorBids.length - 1; idx >= 0; idx--) {
+              const tid = priorBids[idx].teamId;
+              if (!restoredHands.includes(tid)) restoredHands.push(tid);
+            }
             currentState.bidHistory = priorBids;
             currentState.currentBid = prevTop ? prevTop.amount : 0;
             currentState.highestBidderTeamId = prevTop ? prevTop.teamId : null;
+            currentState.raisedHandTeamIds = restoredHands;
             currentState.lotStatus = 'paused';
             currentState.remainingSecondsOnPause = INITIAL_LOT_SECONDS;
             currentState.lotDurationSeconds = INITIAL_LOT_SECONDS;
@@ -1289,6 +1345,7 @@ async function startServer() {
           currentState.lotStatus = fresh.lotStatus;
           currentState.currentBid = fresh.currentBid;
           currentState.highestBidderTeamId = fresh.highestBidderTeamId;
+          currentState.raisedHandTeamIds = fresh.raisedHandTeamIds;
           currentState.bidHistory = fresh.bidHistory;
           currentState.lotEndsAt = fresh.lotEndsAt;
           currentState.remainingSecondsOnPause = fresh.remainingSecondsOnPause;
@@ -2221,6 +2278,7 @@ async function startServer() {
             currentState.currentLotIndex = 0;
             currentState.currentBid = 0;
             currentState.highestBidderTeamId = null;
+            currentState.raisedHandTeamIds = [];
             currentState.bidHistory = [];
             currentState.lotEndsAt = null;
             currentState.lotStatus = currentState.auctionPoolIds.length === 0 ? 'idle' : 'completed';
@@ -2416,6 +2474,7 @@ async function startServer() {
           currentState.bidHistory = [];
           currentState.currentBid = 0;
           currentState.highestBidderTeamId = null;
+          currentState.raisedHandTeamIds = [];
           currentState.lotEndsAt = null;
           currentState.remainingSecondsOnPause = null;
           currentState.lotDurationSeconds = INITIAL_LOT_SECONDS;

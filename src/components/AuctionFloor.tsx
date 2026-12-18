@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Clock,
   Gavel,
+  Hand,
   Pause,
   Pencil,
   Play,
@@ -28,6 +29,7 @@ import {
 } from '../lib/auctionMath.ts';
 import type { ConnectionStatus } from '../hooks/useAuctionSocket.ts';
 import type { DeskMode } from './DeskModal.tsx';
+import { LiveRaisedHandsStrip, TeamCrestObject } from './LiveRaisedHandsStrip.tsx';
 import { LotStatusStamp } from './LotStatusStamp.tsx';
 
 interface AuctionFloorProps {
@@ -452,6 +454,23 @@ export function AuctionFloor({
                       </div>
                     )}
                   </div>
+
+                  <LiveRaisedHandsStrip
+                    teams={teams}
+                    raisedHandTeamIds={state.raisedHandTeamIds}
+                    highestBidderTeamId={state.highestBidderTeamId}
+                    currentBid={state.currentBid}
+                    lotStatus={state.lotStatus}
+                    editable={
+                      deskMode.kind === 'auctioneer' &&
+                      (state.lotStatus === 'idle' ||
+                        state.lotStatus === 'live' ||
+                        state.lotStatus === 'paused')
+                    }
+                    onToggleTeam={(teamId) => onSend({ type: 'lot:toggleRaisedHand', teamId })}
+                    onClearAll={() => onSend({ type: 'lot:clearRaisedHands' })}
+                    onInspectTeam={onInspectTeam}
+                  />
                 </div>
               </div>
 
@@ -772,28 +791,41 @@ export function AuctionFloor({
                     {teams.length}-Franchise Live Bidding Paddles
                   </h2>
                   <p className="text-xs text-slate-400">
-                    Click any franchise paddle to place an instant{' '}
+                    Toggle <strong className="text-slate-200">Raise Hand</strong> to show live team
+                    logos bidding, or click a franchise paddle to place a{' '}
                     {state.currentBid === 0
                       ? `${minBasePoints} PTS opening`
                       : `+${selectedStep} PTS (${state.currentBid + selectedStep} PTS)`}{' '}
                     bid.
                   </p>
                 </div>
-                <div className="flex items-center gap-1 rounded-lg bg-[#0B1120] p-1">
-                  {[5, 10, 20, 50].map((step) => (
+                <div className="flex flex-wrap items-center gap-2">
+                  {(state.raisedHandTeamIds?.length ?? 0) > 0 && (
                     <button
-                      key={step}
                       type="button"
-                      onClick={() => setSelectedStep(step)}
-                      className={`rounded-md px-2.5 py-1 font-mono text-xs font-medium transition-colors ${
-                        selectedStep === step
-                          ? 'bg-slate-800 text-amber-400'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
+                      onClick={() => onSend({ type: 'lot:clearRaisedHands' })}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-amber-500 hover:text-amber-300 whitespace-nowrap"
                     >
-                      +{step}
+                      <Hand className="h-3.5 w-3.5 text-amber-400" />
+                      Lower All Hands ({state.raisedHandTeamIds?.length ?? 0})
                     </button>
-                  ))}
+                  )}
+                  <div className="flex items-center gap-1 rounded-lg bg-[#0B1120] p-1">
+                    {[5, 10, 20, 50].map((step) => (
+                      <button
+                        key={step}
+                        type="button"
+                        onClick={() => setSelectedStep(step)}
+                        className={`rounded-md px-2.5 py-1 font-mono text-xs font-medium transition-colors ${
+                          selectedStep === step
+                            ? 'bg-slate-800 text-amber-400'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        +{step}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
@@ -805,66 +837,97 @@ export function AuctionFloor({
                   const validation = validateBidClient(team.id, targetBid, state);
                   const isLeading = state.highestBidderTeamId === team.id;
                   const isSelected = activePaddleTeamId === team.id;
+                  const isHandRaised = (state.raisedHandTeamIds ?? []).includes(team.id);
+                  const canToggleHand =
+                    Boolean(currentPlayer) &&
+                    (state.lotStatus === 'idle' ||
+                      state.lotStatus === 'live' ||
+                      state.lotStatus === 'paused');
 
                   return (
-                    <button
+                    <div
                       key={team.id}
-                      type="button"
-                      title={
-                        validation.valid
-                          ? `Bid ${targetBid} PTS for ${team.name}`
-                          : validation.reason
-                      }
-                      onClick={() => {
-                        setActivePaddleTeamId(team.id);
-                        if (
-                          validation.valid &&
-                          (state.lotStatus === 'idle' || state.lotStatus === 'live')
-                        ) {
-                          onSend({
-                            type: 'bid:place',
-                            teamId: team.id,
-                            amount: targetBid,
-                          });
-                        }
-                      }}
-                      className={`flex flex-col justify-between rounded-lg border p-2.5 text-left transition-colors ${
+                      className={`flex flex-col justify-between rounded-lg border p-2.5 transition-colors ${
                         isLeading
                           ? 'border-amber-500 bg-amber-500/15'
-                          : isSelected
-                            ? 'border-slate-500 bg-slate-800/80'
-                            : validation.valid
-                              ? 'border-slate-800 bg-[#0B1120] hover:border-slate-600 hover:bg-slate-900'
-                              : 'border-slate-800/60 bg-[#0B1120]/50 opacity-55'
+                          : isHandRaised
+                            ? 'border-sky-400/70 bg-sky-500/10'
+                            : isSelected
+                              ? 'border-slate-500 bg-slate-800/80'
+                              : validation.valid
+                                ? 'border-slate-800 bg-[#0B1120] hover:border-slate-600'
+                                : 'border-slate-800/60 bg-[#0B1120]/60'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1">
-                        {team.logoUrl ? (
-                          <img
-                            src={team.logoUrl}
-                            alt={team.shortCode}
-                            referrerPolicy="no-referrer"
-                            className="h-5 w-5 rounded object-cover"
-                          />
-                        ) : (
-                          <span
-                            className="rounded px-1.5 py-0.5 text-[11px] font-bold text-white"
-                            style={{ backgroundColor: team.primaryColor }}
-                          >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <TeamCrestObject team={team} size="xs" />
+                          <span className="font-mono text-[11px] font-bold text-slate-200">
                             {team.shortCode}
                           </span>
-                        )}
-                        <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                          {snap?.playerIds.length ?? 0}/{MIN_SQUAD_QUOTA}
-                        </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={!canToggleHand}
+                          title={
+                            isHandRaised
+                              ? `Lower bidding hand for ${team.name}`
+                              : `Raise bidding hand for ${team.name}`
+                          }
+                          onClick={() => onSend({ type: 'lot:toggleRaisedHand', teamId: team.id })}
+                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                            isHandRaised
+                              ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                              : 'border border-slate-700 bg-slate-900 text-slate-300 hover:border-amber-500 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40'
+                          }`}
+                        >
+                          <Hand
+                            className={`h-3 w-3 ${isHandRaised ? 'animate-vpl-hand-wave' : ''}`}
+                          />
+                          {isHandRaised ? 'Raised' : 'Hand'}
+                        </button>
                       </div>
-                      <div className="mt-2 truncate text-xs font-medium text-slate-200">
-                        {team.name}
-                      </div>
-                      <div className="mt-0.5 font-mono text-xs font-semibold text-amber-400 tabular-nums">
-                        {snap?.remainingBudget ?? 0} PTS
-                      </div>
-                    </button>
+
+                      <button
+                        type="button"
+                        title={
+                          validation.valid
+                            ? `Bid ${targetBid} PTS for ${team.name}`
+                            : validation.reason
+                        }
+                        onClick={() => {
+                          setActivePaddleTeamId(team.id);
+                          if (
+                            validation.valid &&
+                            (state.lotStatus === 'idle' ||
+                              state.lotStatus === 'live' ||
+                              state.lotStatus === 'paused')
+                          ) {
+                            onSend({
+                              type: 'bid:place',
+                              teamId: team.id,
+                              amount: targetBid,
+                            });
+                          }
+                        }}
+                        className={`mt-2 w-full text-left ${
+                          !validation.valid ? 'opacity-65' : ''
+                        }`}
+                      >
+                        <div className="truncate text-xs font-medium text-slate-100 hover:text-amber-300">
+                          {team.name}
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between gap-1 font-mono text-xs tabular-nums">
+                          <span className="font-semibold text-amber-400">
+                            {snap?.remainingBudget ?? 0} PTS
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            {snap?.playerIds.length ?? 0}/{MIN_SQUAD_QUOTA}
+                          </span>
+                        </div>
+                      </button>
+                    </div>
                   );
                 })}
               </div>

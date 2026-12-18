@@ -266,6 +266,7 @@ export async function seedFullStateInDb(state: AuctionState): Promise<void> {
         lotStatus: state.lotStatus,
         currentBid: state.currentBid,
         highestBidderTeamId: state.highestBidderTeamId,
+        raisedHandTeamIds: state.raisedHandTeamIds ?? [],
         bidHistory: state.bidHistory,
         lotDurationSeconds: state.lotDurationSeconds ?? 25,
         unsoldIds: state.unsoldIds,
@@ -410,6 +411,9 @@ export async function loadOrSeedAuctionState(
       lotStatus: (meta?.lotStatus as LotStatus) ?? 'idle',
       currentBid: meta?.currentBid ?? 0,
       highestBidderTeamId: meta?.highestBidderTeamId ?? null,
+      raisedHandTeamIds: Array.isArray(meta?.raisedHandTeamIds)
+        ? (meta.raisedHandTeamIds as string[])
+        : [],
       bidHistory: Array.isArray(meta?.bidHistory) ? (meta.bidHistory as BidEvent[]) : [],
       lotEndsAt: null,
       remainingSecondsOnPause: null,
@@ -681,6 +685,7 @@ export async function saveAuctionMetaInDb(state: AuctionState): Promise<void> {
         lotStatus: state.lotStatus,
         currentBid: state.currentBid,
         highestBidderTeamId: state.highestBidderTeamId,
+        raisedHandTeamIds: state.raisedHandTeamIds ?? [],
         bidHistory: state.bidHistory,
         lotDurationSeconds: state.lotDurationSeconds ?? 25,
         unsoldIds: state.unsoldIds,
@@ -696,6 +701,7 @@ export async function saveAuctionMetaInDb(state: AuctionState): Promise<void> {
           lotStatus: state.lotStatus,
           currentBid: state.currentBid,
           highestBidderTeamId: state.highestBidderTeamId,
+          raisedHandTeamIds: state.raisedHandTeamIds ?? [],
           bidHistory: state.bidHistory,
           lotDurationSeconds: state.lotDurationSeconds ?? 25,
           unsoldIds: state.unsoldIds,
