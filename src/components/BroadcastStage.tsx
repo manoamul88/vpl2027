@@ -58,7 +58,10 @@ export function BroadcastStage({
   const currentPlayer = state.currentPlayerId ? playersMap[state.currentPlayerId] : null;
   const homeTeam = currentPlayer ? teamMap[currentPlayer.homeTeamId] : null;
   const leadingTeam = state.highestBidderTeamId ? teamMap[state.highestBidderTeamId] : null;
-  const minBasePoints = currentPlayer?.basePoints ?? PLAYER_BASE_POINTS;
+  const minBasePoints = Math.max(
+    PLAYER_BASE_POINTS,
+    currentPlayer?.basePoints ?? PLAYER_BASE_POINTS
+  );
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 200);

@@ -16,6 +16,7 @@ import type {
   VplTeam,
 } from '../shared/types.ts';
 import { buildTeamMap, getPlayersList, getPlayersMap, getTeamsList } from '../shared/stateHelpers.ts';
+import { PLAYER_BASE_POINTS } from '../shared/vplData.ts';
 import { getPlayerPortrait } from '../lib/auctionMath.ts';
 import { authFetch } from '../lib/authSession.ts';
 import type { DeskMode } from './DeskModal.tsx';
@@ -549,7 +550,7 @@ export function RegistryView({
                       {player.role}
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold text-amber-400 tabular-nums">
-                      {player.basePoints} PTS
+                      {Math.max(PLAYER_BASE_POINTS, player.basePoints)} PTS
                     </td>
                     <td className="px-3 py-2.5 text-right text-xs">
                       {sale ? (

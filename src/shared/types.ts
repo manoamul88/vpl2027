@@ -116,7 +116,7 @@ export interface AuctionState {
 
 export type ClientWsMessage =
   | { type: 'auth:authenticate'; token: string }
-  | { type: 'bid:place'; teamId: string; amount: number }
+  | { type: 'bid:place'; teamId: string; amount: number; isCustom?: boolean }
   | { type: 'bid:undo' }
   | { type: 'lot:toggleRaisedHand'; teamId: string }
   | { type: 'lot:clearRaisedHands' }
@@ -130,6 +130,12 @@ export type ClientWsMessage =
       type: 'lot:undoCompleted';
       playerId: string;
       mode: 'previousBid' | 'reopenLot' | 'returnToPending';
+    }
+  | {
+      type: 'lot:updateCompletedBid';
+      playerId: string;
+      price: number;
+      teamId?: string;
     }
   | { type: 'lot:next' }
   | { type: 'lot:reauctionUnsold' }

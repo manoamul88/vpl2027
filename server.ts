@@ -520,7 +520,7 @@ async function startServer() {
   function settleCurrentLotAsSold(currentState: AuctionState, viaTimer = false): string | null {
     const playerId = currentState.currentPlayerId;
     const winnerId = currentState.highestBidderTeamId;
-    if (!playerId || !winnerId || currentState.currentBid < PLAYER_BASE_POINTS) {
+    if (!playerId || !winnerId || currentState.currentBid <= 0) {
       return 'Cannot hammer SOLD without an active bid.';
     }
     const teamMap = buildTeamMap(currentState);
@@ -529,12 +529,6 @@ async function startServer() {
     const player = currentState.players[playerId];
     if (!teamSnapshot || !team || !player) {
       return 'Invalid team or player record.';
-    }
-    if (teamSnapshot.remainingBudget < currentState.currentBid) {
-      return `${team.name} does not have enough points remaining.`;
-    }
-    if (teamSnapshot.playerIds.length >= MAX_SQUAD_QUOTA) {
-      return `${team.name} has already reached the maximum squad quota of ${MAX_SQUAD_QUOTA}.`;
     }
 
     const nowMs = Date.now();
@@ -658,7 +652,7 @@ async function startServer() {
   setInterval(() => {
     if (!state) return;
     if (state.lotStatus === 'live' && state.lotEndsAt !== null && Date.now() >= state.lotEndsAt) {
-      if (state.highestBidderTeamId && state.currentBid >= PLAYER_BASE_POINTS) {
+      if (state.highestBidderTeamId && state.currentBid > 0) {
         settleCurrentLotAsSold(state, true);
       } else {
         settleCurrentLotAsUnsold(state, true);
@@ -766,7 +760,7 @@ async function startServer() {
 
       switch (msg.type) {
         case 'bid:place': {
-          const { teamId, amount } = msg;
+          const { teamId, amount, isCustom } = msg;
           if (!currentState.currentPlayerId || !currentState.players[currentState.currentPlayerId]) {
             sendError(ws, 'No active player on the auction block.');
             return;
@@ -790,55 +784,60 @@ async function startServer() {
             sendError(ws, 'Unknown franchise team.');
             return;
           }
-          if (currentState.highestBidderTeamId === teamId) {
-            sendError(ws, `${team.name} already holds the highest bid.`);
-            return;
-          }
-          if (snapshot.playerIds.length >= MAX_SQUAD_QUOTA) {
-            sendError(
-              ws,
-              `${team.name} has reached the maximum squad quota of ${MAX_SQUAD_QUOTA} players.`
-            );
-            return;
-          }
 
           const numericAmount = Math.floor(Number(amount));
-          if (!Number.isFinite(numericAmount)) {
+          if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
             sendError(ws, 'Invalid bid amount.');
             return;
           }
 
-          const minBase =
-            currentState.players[currentState.currentPlayerId]?.basePoints ?? PLAYER_BASE_POINTS;
-          if (currentState.currentBid === 0) {
-            if (numericAmount < minBase) {
-              sendError(ws, `Opening bid must be at least the base point of ${minBase} PTS.`);
+          if (!isCustom) {
+            if (currentState.highestBidderTeamId === teamId) {
+              sendError(ws, `${team.name} already holds the highest bid.`);
               return;
             }
-          } else if (numericAmount < currentState.currentBid + BID_INCREMENT_POINTS) {
-            sendError(
-              ws,
-              `Minimum increment is ${BID_INCREMENT_POINTS} PTS. Next valid bid is ${currentState.currentBid + BID_INCREMENT_POINTS} PTS.`
-            );
-            return;
-          }
+            if (snapshot.playerIds.length >= MAX_SQUAD_QUOTA) {
+              sendError(
+                ws,
+                `${team.name} has reached the maximum squad quota of ${MAX_SQUAD_QUOTA} players.`
+              );
+              return;
+            }
 
-          if (numericAmount > snapshot.remainingBudget) {
-            sendError(
-              ws,
-              `Insufficient purse: ${team.name} only has ${snapshot.remainingBudget} PTS remaining out of ${team.totalBudget} PTS.`
+            const minBase = Math.max(
+              PLAYER_BASE_POINTS,
+              currentState.players[currentState.currentPlayerId]?.basePoints ?? PLAYER_BASE_POINTS
             );
-            return;
-          }
+            if (currentState.currentBid === 0) {
+              if (numericAmount < minBase) {
+                sendError(ws, `Opening bid must be at least the base point of ${minBase} PTS.`);
+                return;
+              }
+            } else if (numericAmount < currentState.currentBid + BID_INCREMENT_POINTS) {
+              sendError(
+                ws,
+                `Minimum increment is ${BID_INCREMENT_POINTS} PTS. Next valid bid is ${currentState.currentBid + BID_INCREMENT_POINTS} PTS.`
+              );
+              return;
+            }
 
-          const maxSafe = getMaxSafeBid(snapshot);
-          if (numericAmount > maxSafe) {
-            const neededAfter = Math.max(0, MIN_SQUAD_QUOTA - snapshot.playerIds.length - 1);
-            sendError(
-              ws,
-              `Quota reserve rule: ${team.shortCode} must reserve ${neededAfter * PLAYER_BASE_POINTS} PTS for ${neededAfter} remaining required slot(s). Max allowed bid is ${maxSafe} PTS.`
-            );
-            return;
+            if (numericAmount > snapshot.remainingBudget) {
+              sendError(
+                ws,
+                `Insufficient purse: ${team.name} only has ${snapshot.remainingBudget} PTS remaining out of ${team.totalBudget} PTS.`
+              );
+              return;
+            }
+
+            const maxSafe = getMaxSafeBid(snapshot);
+            if (numericAmount > maxSafe) {
+              const neededAfter = Math.max(0, MIN_SQUAD_QUOTA - snapshot.playerIds.length - 1);
+              sendError(
+                ws,
+                `Quota reserve rule: ${team.shortCode} must reserve ${neededAfter * PLAYER_BASE_POINTS} PTS for ${neededAfter} remaining required slot(s). Max allowed bid is ${maxSafe} PTS.`
+              );
+              return;
+            }
           }
 
           const wasPaused = currentState.lotStatus === 'paused';
@@ -1242,6 +1241,108 @@ async function startServer() {
           enqueueDbWrite(async () => {
             await deleteSoldRecordsInDb([playerId]);
             await deleteCompletedBiddingRecordsInDb([playerId]);
+            await saveAuctionMetaInDb(currentState);
+          });
+          broadcastState(currentState);
+          break;
+        }
+
+        case 'lot:updateCompletedBid': {
+          const { playerId, price, teamId } = msg;
+          const player = currentState.players[playerId];
+          if (!player) {
+            sendError(ws, 'Player record not found.');
+            return;
+          }
+          const existingSale = currentState.soldRecords[playerId];
+          if (!existingSale) {
+            sendError(ws, `${player.name} does not have a completed sold bid to edit.`);
+            return;
+          }
+          const numericPrice = Math.floor(Number(price));
+          if (!Number.isFinite(numericPrice) || numericPrice < 1) {
+            sendError(ws, 'Bid value must be a valid positive number (minimum 1 PTS).');
+            return;
+          }
+          const nextTeamId =
+            teamId && teamMap[teamId] ? teamId : existingSale.teamId;
+          const previousPrice = existingSale.price;
+          const previousTeamId = existingSale.teamId;
+          const nextTeam = teamMap[nextTeamId];
+          const prevTeam = teamMap[previousTeamId];
+
+          const updatedSale = {
+            ...existingSale,
+            price: numericPrice,
+            teamId: nextTeamId,
+          };
+          currentState.soldRecords[playerId] = updatedSale;
+
+          const existingCompleted = currentState.completedRecords[playerId];
+          const updatedBidHistory: BidEvent[] = existingCompleted?.bidHistory?.length
+            ? existingCompleted.bidHistory.map((b) => ({ ...b }))
+            : [];
+          if (updatedBidHistory.length > 0) {
+            const lastIdx = updatedBidHistory.length - 1;
+            updatedBidHistory[lastIdx] = {
+              ...updatedBidHistory[lastIdx],
+              teamId: nextTeamId,
+              amount: numericPrice,
+            };
+          } else {
+            updatedBidHistory.push({
+              id: `bid-edited-${Date.now()}`,
+              teamId: nextTeamId,
+              amount: numericPrice,
+              timestamp: Date.now(),
+            });
+          }
+
+          const updatedCompleted: CompletedBiddingRecord = existingCompleted
+            ? {
+                ...existingCompleted,
+                outcome: 'sold',
+                winningTeamId: nextTeamId,
+                finalPrice: numericPrice,
+                bidHistory: updatedBidHistory,
+              }
+            : {
+                playerId,
+                lotNumber: existingSale.lotNumber,
+                outcome: 'sold',
+                winningTeamId: nextTeamId,
+                finalPrice: numericPrice,
+                openingBid: numericPrice,
+                bidCount: updatedBidHistory.length,
+                bidHistory: updatedBidHistory,
+                completedAt: existingSale.timestamp,
+              };
+          currentState.completedRecords[playerId] = updatedCompleted;
+
+          if (
+            currentState.currentPlayerId === playerId &&
+            currentState.lotStatus === 'sold'
+          ) {
+            currentState.currentBid = numericPrice;
+            currentState.highestBidderTeamId = nextTeamId;
+            currentState.bidHistory = updatedBidHistory.map((b) => ({ ...b }));
+          }
+
+          recomputeTeamBudgets(currentState);
+
+          const teamChanged = previousTeamId !== nextTeamId;
+          pushActivity(currentState, {
+            type: 'admin',
+            teamId: nextTeamId,
+            amount: numericPrice,
+            message: teamChanged
+              ? `Admin updated completed bid for ${player.name}: ${prevTeam?.shortCode ?? previousTeamId} ${previousPrice} PTS → ${nextTeam?.shortCode ?? nextTeamId} ${numericPrice} PTS.`
+              : `Admin updated completed bid for ${player.name} (${nextTeam?.shortCode ?? nextTeamId}): ${previousPrice} PTS → ${numericPrice} PTS.`,
+          });
+
+          enqueueDbWrite(async () => {
+            await upsertSoldRecordInDb(updatedSale);
+            await upsertCompletedBiddingRecordInDb(updatedCompleted);
             await saveAuctionMetaInDb(currentState);
           });
           broadcastState(currentState);

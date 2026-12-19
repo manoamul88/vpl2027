@@ -23,7 +23,7 @@ interface ViewerDashboardProps {
   onLogout: () => void;
 }
 
-type ViewerTab = 'live' | 'teams';
+type ViewerTab = 'live' | 'sold' | 'unsold' | 'teams';
 type PlayerStatusFilter = 'all' | 'pool' | 'sold' | 'unsold';
 
 export function ViewerDashboard({
@@ -39,6 +39,12 @@ export function ViewerDashboard({
   const [teamFilter, setTeamFilter] = useState<string>('all');
   const [roleFilter, setRoleFilter] = useState<'All' | PlayerRole>('All');
   const [statusFilter, setStatusFilter] = useState<PlayerStatusFilter>('all');
+  const [soldSearch, setSoldSearch] = useState('');
+  const [soldTeamFilter, setSoldTeamFilter] = useState<string>('all');
+  const [soldRoleFilter, setSoldRoleFilter] = useState<'All' | PlayerRole>('All');
+  const [unsoldSearch, setUnsoldSearch] = useState('');
+  const [unsoldTeamFilter, setUnsoldTeamFilter] = useState<string>('all');
+  const [unsoldRoleFilter, setUnsoldRoleFilter] = useState<'All' | PlayerRole>('All');
   const [selectedSquadTeamId, setSelectedSquadTeamId] = useState<string>('t01');
   const [crestFailed, setCrestFailed] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
@@ -56,7 +62,10 @@ export function ViewerDashboard({
   const currentPlayer = state?.currentPlayerId ? playersMap[state.currentPlayerId] : null;
   const homeTeam = currentPlayer ? teamMap[currentPlayer.homeTeamId] : null;
   const leadingTeam = state?.highestBidderTeamId ? teamMap[state.highestBidderTeamId] : null;
-  const minBasePoints = currentPlayer?.basePoints ?? PLAYER_BASE_POINTS;
+  const minBasePoints = Math.max(
+    PLAYER_BASE_POINTS,
+    currentPlayer?.basePoints ?? PLAYER_BASE_POINTS
+  );
 
   useEffect(() => {
     setImgFailed(false);
@@ -115,6 +124,81 @@ export function ViewerDashboard({
   const soldCount = state ? Object.keys(state.soldRecords).length : 0;
   const unsoldCount = state ? state.unsoldIds.length : 0;
 
+  const soldEntries = useMemo(() => {
+    if (!state) return [];
+    const q = soldSearch.trim().toLowerCase();
+    return Object.values(state.soldRecords)
+      .sort((a, b) => b.timestamp - a.timestamp || b.lotNumber - a.lotNumber)
+      .map((sale) => {
+        const player = playersMap[sale.playerId];
+        if (!player) return null;
+        const draftedTeam = teamMap[sale.teamId] ?? null;
+        const homeTeam = teamMap[player.homeTeamId] ?? null;
+        const completed = state.completedRecords?.[sale.playerId] ?? null;
+        return { sale, player, draftedTeam, homeTeam, completed };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => {
+        if (!entry) return false;
+        if (soldTeamFilter !== 'all' && entry.sale.teamId !== soldTeamFilter) return false;
+        if (soldRoleFilter !== 'All' && entry.player.role !== soldRoleFilter) return false;
+        if (q) {
+          const homeName = entry.homeTeam?.name.toLowerCase() ?? '';
+          const draftedName = entry.draftedTeam?.name.toLowerCase() ?? '';
+          const draftedCode = entry.draftedTeam?.shortCode.toLowerCase() ?? '';
+          const serial = (entry.player.serialNumber ?? '').toLowerCase();
+          return (
+            entry.player.name.toLowerCase().includes(q) ||
+            entry.player.role.toLowerCase().includes(q) ||
+            homeName.includes(q) ||
+            draftedName.includes(q) ||
+            draftedCode.includes(q) ||
+            serial.includes(q)
+          );
+        }
+        return true;
+      });
+  }, [state, playersMap, teamMap, soldSearch, soldTeamFilter, soldRoleFilter]);
+
+  const unsoldEntries = useMemo(() => {
+    if (!state) return [];
+    const q = unsoldSearch.trim().toLowerCase();
+    const seen = new Set<string>();
+    return state.unsoldIds
+      .filter((pid) => {
+        if (seen.has(pid) || state.soldRecords[pid]) return false;
+        seen.add(pid);
+        return true;
+      })
+      .map((pid) => {
+        const player = playersMap[pid];
+        if (!player) return null;
+        const homeTeam = teamMap[player.homeTeamId] ?? null;
+        const completed = state.completedRecords?.[pid] ?? null;
+        return { player, homeTeam, completed };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => {
+        if (!entry) return false;
+        if (unsoldTeamFilter !== 'all' && entry.player.homeTeamId !== unsoldTeamFilter) return false;
+        if (unsoldRoleFilter !== 'All' && entry.player.role !== unsoldRoleFilter) return false;
+        if (q) {
+          const homeName = entry.homeTeam?.name.toLowerCase() ?? '';
+          const serial = (entry.player.serialNumber ?? '').toLowerCase();
+          return (
+            entry.player.name.toLowerCase().includes(q) ||
+            entry.player.role.toLowerCase().includes(q) ||
+            homeName.includes(q) ||
+            serial.includes(q)
+          );
+        }
+        return true;
+      });
+  }, [state, playersMap, teamMap, unsoldSearch, unsoldTeamFilter, unsoldRoleFilter]);
+
+  const totalSoldPoints = useMemo(
+    () => soldEntries.reduce((sum, entry) => sum + entry.sale.price, 0),
+    [soldEntries]
+  );
+
   const activeSquadTeam = teamMap[selectedSquadTeamId] ?? teams[0];
   const activeSquadSnap = state && activeSquadTeam ? state.teamBudgets[activeSquadTeam.id] : null;
   const activeSquadRoster = useMemo(() => {
@@ -172,7 +256,29 @@ export function ViewerDashboard({
                   : 'border-transparent text-slate-400 hover:text-slate-100'
               }`}
             >
-              Live Auction Table ({allPlayers.length})
+              Live Auction ({allPlayers.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('sold')}
+              className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'sold'
+                  ? 'border-emerald-500 text-emerald-300'
+                  : 'border-transparent text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              Sold Players ({soldCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('unsold')}
+              className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'unsold'
+                  ? 'border-rose-500 text-rose-300'
+                  : 'border-transparent text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              Unsold Players ({unsoldCount})
             </button>
             <button
               type="button"
@@ -205,24 +311,42 @@ export function ViewerDashboard({
         </div>
 
         {/* Mobile Nav */}
-        <nav className="flex md:hidden items-center gap-4 border-t border-slate-800/80 px-6 py-2 text-xs font-medium">
+        <nav className="flex md:hidden items-center gap-4 overflow-x-auto border-t border-slate-800/80 px-6 py-2 text-xs font-medium">
           <button
             type="button"
             onClick={() => setActiveTab('live')}
-            className={`py-1 whitespace-nowrap ${
+            className={`py-1 whitespace-nowrap shrink-0 ${
               activeTab === 'live' ? 'text-amber-400 font-semibold' : 'text-slate-400'
             }`}
           >
-            Live Auction Table ({allPlayers.length})
+            Live ({allPlayers.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('sold')}
+            className={`py-1 whitespace-nowrap shrink-0 ${
+              activeTab === 'sold' ? 'text-emerald-400 font-semibold' : 'text-slate-400'
+            }`}
+          >
+            Sold ({soldCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('unsold')}
+            className={`py-1 whitespace-nowrap shrink-0 ${
+              activeTab === 'unsold' ? 'text-rose-400 font-semibold' : 'text-slate-400'
+            }`}
+          >
+            Unsold ({unsoldCount})
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('teams')}
-            className={`py-1 whitespace-nowrap ${
+            className={`py-1 whitespace-nowrap shrink-0 ${
               activeTab === 'teams' ? 'text-amber-400 font-semibold' : 'text-slate-400'
             }`}
           >
-            Teams &amp; Squads ({teams.length})
+            Teams ({teams.length})
           </button>
         </nav>
       </header>
@@ -254,6 +378,10 @@ export function ViewerDashboard({
                 <span className="tabular-nums">Sold {soldCount}</span>
                 <span aria-hidden="true">·</span>
                 <span className="tabular-nums">Unsold {unsoldCount}</span>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums text-amber-300 font-semibold">
+                  Current Points: {state.currentBid === 0 ? minBasePoints : state.currentBid} PTS
+                </span>
               </div>
               <span className="text-slate-400">Live Spectator View</span>
             </div>
@@ -560,6 +688,112 @@ export function ViewerDashboard({
               </aside>
             </div>
 
+            {/* All Franchises Live Remaining & Current Points Board */}
+            <section className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3.5">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-white">
+                    All Franchises — Remaining &amp; Current Points ({teams.length})
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Live purse balances and spent points update instantly after every bid and sale.
+                    Tap any team to view its squad.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('teams')}
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-amber-500 hover:text-amber-300 whitespace-nowrap shrink-0"
+                >
+                  Open Full Standings
+                </button>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {teams.map((team) => {
+                  const snap = state.teamBudgets[team.id];
+                  const total = team.totalBudget || TEAM_TOTAL_BUDGET;
+                  const remaining = snap?.remainingBudget ?? total;
+                  const spent = snap?.spentBudget ?? Math.max(0, total - remaining);
+                  const count = snap?.playerIds.length ?? 0;
+                  const isLeading =
+                    state.highestBidderTeamId === team.id &&
+                    (state.lotStatus === 'live' ||
+                      state.lotStatus === 'paused' ||
+                      state.lotStatus === 'sold');
+                  const remainingPct = Math.max(0, Math.min(100, (remaining / total) * 100));
+
+                  return (
+                    <button
+                      key={team.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedSquadTeamId(team.id);
+                        setActiveTab('teams');
+                      }}
+                      className={`group rounded-lg border p-3 text-left transition-colors ${
+                        isLeading
+                          ? 'border-amber-500/80 bg-amber-500/10'
+                          : 'border-slate-800 bg-[#0B1120] hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <TeamCrestObject team={team} size="xs" />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-semibold text-slate-100">
+                            {team.name}
+                          </div>
+                          <div className="text-[11px] text-slate-400 tabular-nums">
+                            {team.shortCode} · {count}/{MIN_SQUAD_QUOTA} min
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                        <div>
+                          <div className="text-[10px] uppercase tracking-wide text-slate-500">
+                            Remaining
+                          </div>
+                          <div className="font-mono text-base font-bold text-amber-400 tabular-nums">
+                            {remaining} PTS
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-[10px] uppercase tracking-wide text-slate-500">
+                            {isLeading && state.lotStatus !== 'sold' ? 'Current Bid' : 'Spent'}
+                          </div>
+                          <div
+                            className={`font-mono text-xs font-semibold tabular-nums ${
+                              isLeading && state.lotStatus !== 'sold'
+                                ? 'text-emerald-400'
+                                : 'text-slate-300'
+                            }`}
+                          >
+                            {isLeading && state.lotStatus !== 'sold'
+                              ? `${state.currentBid} PTS`
+                              : `${spent} / ${total}`}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className={`h-full transition-all duration-300 ${
+                            remainingPct <= 20
+                              ? 'bg-rose-500'
+                              : remainingPct <= 45
+                                ? 'bg-amber-500'
+                                : 'bg-emerald-500'
+                          }`}
+                          style={{ width: `${remainingPct}%` }}
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
             {/* Live Auction Players Table */}
             <section className="rounded-xl border border-slate-800 bg-[#111827] p-5">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
@@ -640,7 +874,7 @@ export function ViewerDashboard({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70">
-                    {filteredPlayers.slice(0, 200).map((player, idx) => {
+                    {filteredPlayers.map((player, idx) => {
                       const homeTeam = teamMap[player.homeTeamId];
                       const sale = state.soldRecords[player.id];
                       const completed = state.completedRecords?.[player.id];
@@ -737,7 +971,7 @@ export function ViewerDashboard({
                             {draftedTeam ? `${draftedTeam.shortCode} · ${draftedTeam.name}` : '—'}
                           </td>
                           <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold text-amber-400 tabular-nums">
-                            {sale ? `${sale.price} PTS` : `${player.basePoints} PTS`}
+                            {sale ? `${sale.price} PTS` : `${Math.max(PLAYER_BASE_POINTS, player.basePoints)} PTS`}
                           </td>
                         </tr>
                       );
@@ -750,16 +984,246 @@ export function ViewerDashboard({
                     No players match your current filters.
                   </div>
                 )}
-
-                {filteredPlayers.length > 200 && (
-                  <div className="border-t border-slate-800 py-3 text-center text-xs text-slate-500">
-                    Showing first 200 of {filteredPlayers.length} matching players. Filter by team
-                    or search to narrow down.
-                  </div>
-                )}
               </div>
             </section>
           </>
+        ) : activeTab === 'sold' ? (
+          <section className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+              <div>
+                <h1 className="font-display text-2xl font-bold text-white">
+                  Sold Players List ({soldEntries.length})
+                </h1>
+                <p className="mt-1 text-xs text-slate-400 tabular-nums">
+                  All drafted players across {teams.length} franchises · Total Spend:{' '}
+                  <strong className="text-emerald-400">{totalSoldPoints} PTS</strong>
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                  <input
+                    type="text"
+                    value={soldSearch}
+                    onChange={(e) => setSoldSearch(e.target.value)}
+                    placeholder="Search player, serial, team..."
+                    className="w-56 rounded-lg border border-slate-700 bg-[#0B1120] py-2 pl-9 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+
+                <select
+                  value={soldTeamFilter}
+                  onChange={(e) => setSoldTeamFilter(e.target.value)}
+                  aria-label="Filter sold players by drafted franchise"
+                  className="rounded-lg border border-slate-700 bg-[#0B1120] px-3 py-2 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+                >
+                  <option value="all">All Drafted Franchises</option>
+                  {teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.shortCode} · {t.name}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={soldRoleFilter}
+                  onChange={(e) => setSoldRoleFilter(e.target.value as 'All' | PlayerRole)}
+                  aria-label="Filter sold players by role"
+                  className="rounded-lg border border-slate-700 bg-[#0B1120] px-3 py-2 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+                >
+                  <option value="All">All Roles</option>
+                  <option value="Batsman">Batsman</option>
+                  <option value="Bowler">Bowler</option>
+                  <option value="All-Rounder">All-Rounder</option>
+                  <option value="Wicket-Keeper">Wicket-Keeper</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-800 text-xs text-slate-400">
+                    <th className="px-3 py-3 font-medium">Serial No.</th>
+                    <th className="px-3 py-3 font-medium">Player Name</th>
+                    <th className="px-3 py-3 font-medium">Home Team</th>
+                    <th className="px-3 py-3 font-medium">Role</th>
+                    <th className="px-3 py-3 font-medium">Sold To Franchise</th>
+                    <th className="px-3 py-3 font-medium">Bid Details</th>
+                    <th className="px-3 py-3 text-right font-medium">Final Sold Price</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {soldEntries.map(({ sale, player, draftedTeam, homeTeam, completed }, idx) => (
+                    <tr key={player.id} className="hover:bg-slate-900/50">
+                      <td className="px-3 py-2.5 font-mono text-xs font-semibold text-amber-400 tabular-nums">
+                        {player.serialNumber || `#${sale.lotNumber || idx + 1}`}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex items-center gap-2.5">
+                          <img
+                            src={getPlayerPortrait(player)}
+                            alt={player.name}
+                            referrerPolicy="no-referrer"
+                            className="h-8 w-8 rounded-md border border-slate-800 object-cover object-top"
+                          />
+                          <span className="font-medium text-slate-100">{player.name}</span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-xs text-slate-300">
+                        {homeTeam ? `${homeTeam.shortCode} · ${homeTeam.name}` : player.homeTeamId}
+                      </td>
+                      <td className="px-3 py-2.5 text-xs text-slate-300">{player.role}</td>
+                      <td className="px-3 py-2.5">
+                        {draftedTeam ? (
+                          <div className="flex items-center gap-2">
+                            <TeamCrestObject team={draftedTeam} size="xs" />
+                            <span className="text-xs font-medium text-slate-100">
+                              {draftedTeam.name}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400">{sale.teamId}</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-xs text-slate-400 tabular-nums">
+                        {completed ? (
+                          <span>
+                            {completed.bidCount} {completed.bidCount === 1 ? 'bid' : 'bids'}
+                            {completed.openingBid > 0 ? ` · Open ${completed.openingBid} PTS` : ''}
+                          </span>
+                        ) : (
+                          'Hammer Sold'
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono text-sm font-bold text-emerald-400 tabular-nums">
+                        {sale.price} PTS
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              {soldEntries.length === 0 && (
+                <div className="py-12 text-center text-sm text-slate-400">
+                  {soldCount === 0
+                    ? 'No players have been sold yet. Drafted players will appear here live.'
+                    : 'No sold players match your current filters.'}
+                </div>
+              )}
+            </div>
+          </section>
+        ) : activeTab === 'unsold' ? (
+          <section className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+              <div>
+                <h1 className="font-display text-2xl font-bold text-white">
+                  Unsold Players List ({unsoldEntries.length})
+                </h1>
+                <p className="mt-1 text-xs text-slate-400">
+                  All players passed unsold during the live auction rounds.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                  <input
+                    type="text"
+                    value={unsoldSearch}
+                    onChange={(e) => setUnsoldSearch(e.target.value)}
+                    placeholder="Search player, serial, team..."
+                    className="w-56 rounded-lg border border-slate-700 bg-[#0B1120] py-2 pl-9 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-rose-500 focus:outline-none"
+                  />
+                </div>
+
+                <select
+                  value={unsoldTeamFilter}
+                  onChange={(e) => setUnsoldTeamFilter(e.target.value)}
+                  aria-label="Filter unsold players by home team"
+                  className="rounded-lg border border-slate-700 bg-[#0B1120] px-3 py-2 text-xs text-slate-200 focus:border-rose-500 focus:outline-none"
+                >
+                  <option value="all">All {teams.length} Teams</option>
+                  {teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.shortCode} · {t.name}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={unsoldRoleFilter}
+                  onChange={(e) => setUnsoldRoleFilter(e.target.value as 'All' | PlayerRole)}
+                  aria-label="Filter unsold players by role"
+                  className="rounded-lg border border-slate-700 bg-[#0B1120] px-3 py-2 text-xs text-slate-200 focus:border-rose-500 focus:outline-none"
+                >
+                  <option value="All">All Roles</option>
+                  <option value="Batsman">Batsman</option>
+                  <option value="Bowler">Bowler</option>
+                  <option value="All-Rounder">All-Rounder</option>
+                  <option value="Wicket-Keeper">Wicket-Keeper</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-800 text-xs text-slate-400">
+                    <th className="px-3 py-3 font-medium">Serial No.</th>
+                    <th className="px-3 py-3 font-medium">Player Name</th>
+                    <th className="px-3 py-3 font-medium">Home Team</th>
+                    <th className="px-3 py-3 font-medium">Role</th>
+                    <th className="px-3 py-3 font-medium">Bid Attempts</th>
+                    <th className="px-3 py-3 font-medium">Status</th>
+                    <th className="px-3 py-3 text-right font-medium">Base Points</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {unsoldEntries.map(({ player, homeTeam, completed }, idx) => (
+                    <tr key={player.id} className="hover:bg-slate-900/50">
+                      <td className="px-3 py-2.5 font-mono text-xs font-semibold text-amber-400 tabular-nums">
+                        {player.serialNumber || `#${completed?.lotNumber || idx + 1}`}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex items-center gap-2.5">
+                          <img
+                            src={getPlayerPortrait(player)}
+                            alt={player.name}
+                            referrerPolicy="no-referrer"
+                            className="h-8 w-8 rounded-md border border-slate-800 object-cover object-top"
+                          />
+                          <span className="font-medium text-slate-100">{player.name}</span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-xs text-slate-300">
+                        {homeTeam ? `${homeTeam.shortCode} · ${homeTeam.name}` : player.homeTeamId}
+                      </td>
+                      <td className="px-3 py-2.5 text-xs text-slate-300">{player.role}</td>
+                      <td className="px-3 py-2.5 text-xs text-slate-400 tabular-nums">
+                        {completed && completed.bidCount > 0
+                          ? `${completed.bidCount} ${completed.bidCount === 1 ? 'bid' : 'bids'}`
+                          : 'No bids'}
+                      </td>
+                      <td className="px-3 py-2.5 text-xs font-medium text-rose-400">Unsold</td>
+                      <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold text-amber-400 tabular-nums">
+                        {Math.max(PLAYER_BASE_POINTS, player.basePoints)} PTS
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              {unsoldEntries.length === 0 && (
+                <div className="py-12 text-center text-sm text-slate-400">
+                  {unsoldCount === 0
+                    ? 'No players are currently unsold.'
+                    : 'No unsold players match your current filters.'}
+                </div>
+              )}
+            </div>
+          </section>
         ) : (
           /* Read-Only 20 Franchise Standings & Drafted Squads */
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -777,7 +1241,9 @@ export function ViewerDashboard({
                   <thead>
                     <tr className="border-b border-slate-800 text-xs text-slate-400">
                       <th className="px-4 py-3 font-medium">Franchise</th>
-                      <th className="px-3 py-3 text-right font-medium">Remaining Purse</th>
+                      <th className="px-3 py-3 text-right font-medium">Remaining PTS</th>
+                      <th className="px-3 py-3 text-right font-medium">Spent PTS</th>
+                      <th className="px-3 py-3 text-right font-medium">Total Purse</th>
                       <th className="px-3 py-3 text-right font-medium">Drafted</th>
                       <th className="px-4 py-3 text-right font-medium">Quota Status</th>
                     </tr>
@@ -786,8 +1252,13 @@ export function ViewerDashboard({
                     {teams.map((team) => {
                       const snap = state.teamBudgets[team.id];
                       const count = snap?.playerIds.length ?? 0;
-                      const remaining = snap?.remainingBudget ?? team.totalBudget;
+                      const total = team.totalBudget || TEAM_TOTAL_BUDGET;
+                      const remaining = snap?.remainingBudget ?? total;
+                      const spent = snap?.spentBudget ?? Math.max(0, total - remaining);
                       const isSelected = activeSquadTeam?.id === team.id;
+                      const isLeading =
+                        state.highestBidderTeamId === team.id &&
+                        (state.lotStatus === 'live' || state.lotStatus === 'paused');
                       const isFull = count >= MAX_SQUAD_QUOTA;
                       const quotaMet = count >= MIN_SQUAD_QUOTA;
 
@@ -796,7 +1267,11 @@ export function ViewerDashboard({
                           key={team.id}
                           onClick={() => setSelectedSquadTeamId(team.id)}
                           className={`cursor-pointer transition-colors ${
-                            isSelected ? 'bg-amber-500/10' : 'hover:bg-slate-900/60'
+                            isSelected
+                              ? 'bg-amber-500/10'
+                              : isLeading
+                                ? 'bg-emerald-500/5 hover:bg-emerald-500/10'
+                                : 'hover:bg-slate-900/60'
                           }`}
                         >
                           <td className="px-4 py-3">
@@ -818,12 +1293,21 @@ export function ViewerDashboard({
                               )}
                               <div>
                                 <div className="font-medium text-slate-100">{team.name}</div>
-                                <div className="text-xs text-slate-500">{team.zone}</div>
+                                <div className="text-xs text-slate-500">
+                                  {team.shortCode}
+                                  {isLeading ? ` · Live bid ${state.currentBid} PTS` : ` · ${team.zone}`}
+                                </div>
                               </div>
                             </div>
                           </td>
                           <td className="px-3 py-3 text-right font-mono font-semibold text-amber-400 tabular-nums">
                             {remaining} PTS
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono text-xs text-slate-200 tabular-nums">
+                            {spent} PTS
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono text-xs text-slate-400 tabular-nums">
+                            {total} PTS
                           </td>
                           <td className="px-3 py-3 text-right font-mono text-xs text-slate-200 tabular-nums">
                             {count} / {MIN_SQUAD_QUOTA} min
@@ -856,22 +1340,56 @@ export function ViewerDashboard({
             <section className="rounded-xl border border-slate-800 bg-[#111827] p-5 lg:col-span-5">
               {activeSquadTeam && (
                 <>
-                  <div className="flex items-center gap-3 border-b border-slate-800 pb-4">
-                    <span
-                      className="flex h-10 w-10 items-center justify-center rounded-lg text-xs font-bold text-white"
-                      style={{ backgroundColor: activeSquadTeam.primaryColor }}
-                    >
-                      {activeSquadTeam.shortCode}
-                    </span>
-                    <div>
-                      <h3 className="font-display text-lg font-bold text-white">
-                        {activeSquadTeam.name}
-                      </h3>
-                      <p className="text-xs text-slate-400 tabular-nums">
-                        Remaining: {activeSquadSnap?.remainingBudget ?? TEAM_TOTAL_BUDGET} PTS ·{' '}
-                        Drafted: {activeSquadRoster.length}
-                      </p>
+                  <div className="border-b border-slate-800 pb-4 space-y-3">
+                    <div className="flex items-center gap-3">
+                      <TeamCrestObject team={activeSquadTeam} size="md" />
+                      <div className="min-w-0">
+                        <h3 className="truncate font-display text-lg font-bold text-white">
+                          {activeSquadTeam.name}
+                        </h3>
+                        <p className="text-xs text-slate-400 tabular-nums">
+                          {activeSquadTeam.shortCode} · Drafted: {activeSquadRoster.length} /{' '}
+                          {MIN_SQUAD_QUOTA} min (max {MAX_SQUAD_QUOTA})
+                        </p>
+                      </div>
                     </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="rounded-lg border border-slate-800 bg-[#0B1120] px-3 py-2">
+                        <div className="text-[10px] uppercase tracking-wide text-slate-500">
+                          Remaining
+                        </div>
+                        <div className="font-mono text-sm font-bold text-amber-400 tabular-nums">
+                          {activeSquadSnap?.remainingBudget ??
+                            activeSquadTeam.totalBudget ??
+                            TEAM_TOTAL_BUDGET}{' '}
+                          PTS
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-slate-800 bg-[#0B1120] px-3 py-2">
+                        <div className="text-[10px] uppercase tracking-wide text-slate-500">
+                          Spent
+                        </div>
+                        <div className="font-mono text-sm font-semibold text-slate-100 tabular-nums">
+                          {activeSquadSnap?.spentBudget ?? 0} PTS
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-slate-800 bg-[#0B1120] px-3 py-2">
+                        <div className="text-[10px] uppercase tracking-wide text-slate-500">
+                          Total Purse
+                        </div>
+                        <div className="font-mono text-sm font-semibold text-slate-300 tabular-nums">
+                          {activeSquadTeam.totalBudget ?? TEAM_TOTAL_BUDGET} PTS
+                        </div>
+                      </div>
+                    </div>
+
+                    {state.highestBidderTeamId === activeSquadTeam.id &&
+                      (state.lotStatus === 'live' || state.lotStatus === 'paused') && (
+                        <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300 tabular-nums">
+                          Currently leading active lot at <strong>{state.currentBid} PTS</strong>
+                        </div>
+                      )}
                   </div>
 
                   <div className="mt-4">

@@ -107,7 +107,10 @@ export function validateBidClient(
     return { valid: false, reason: 'Enter a valid numeric bid.' };
   }
 
-  const minBase = playersMap[state.currentPlayerId]?.basePoints ?? PLAYER_BASE_POINTS;
+  const minBase = Math.max(
+    PLAYER_BASE_POINTS,
+    playersMap[state.currentPlayerId]?.basePoints ?? PLAYER_BASE_POINTS
+  );
   if (state.currentBid === 0) {
     if (numericAmount < minBase) {
       return {
@@ -135,6 +138,63 @@ export function validateBidClient(
     return {
       valid: false,
       reason: `Quota reserve: keep ${neededAfter * PLAYER_BASE_POINTS} PTS for ${neededAfter} min squad slot(s). Max bid: ${maxSafe} PTS.`,
+    };
+  }
+
+  return { valid: true };
+}
+
+export interface CustomBidValidationResult {
+  valid: boolean;
+  reason?: string;
+  note?: string;
+}
+
+export function validateCustomBidClient(
+  teamId: string,
+  amount: number,
+  state: AuctionState
+): CustomBidValidationResult {
+  const playersMap = getPlayersMap(state);
+  const teamMap = buildTeamMap(state);
+
+  if (!state.currentPlayerId || !playersMap[state.currentPlayerId]) {
+    return { valid: false, reason: 'No player currently on the block.' };
+  }
+  if (
+    state.lotStatus !== 'idle' &&
+    state.lotStatus !== 'live' &&
+    state.lotStatus !== 'paused'
+  ) {
+    return { valid: false, reason: 'Bidding is closed for this lot.' };
+  }
+  if (state.soldRecords[state.currentPlayerId]) {
+    return { valid: false, reason: 'Player has already been sold.' };
+  }
+
+  const team = teamMap[teamId];
+  const snapshot = state.teamBudgets[teamId];
+  if (!team || !snapshot) {
+    return { valid: false, reason: 'Select a valid franchise team.' };
+  }
+
+  const numericAmount = Math.floor(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+    return { valid: false, reason: 'Enter any positive custom bid amount.' };
+  }
+
+  if (numericAmount > snapshot.remainingBudget) {
+    return {
+      valid: true,
+      note: `Custom override: exceeds ${team.shortCode} remaining purse (${snapshot.remainingBudget} PTS).`,
+    };
+  }
+
+  const maxSafe = getMaxSafeBid(snapshot);
+  if (numericAmount > maxSafe) {
+    return {
+      valid: true,
+      note: `Custom override: above recommended reserve max (${maxSafe} PTS).`,
     };
   }
 

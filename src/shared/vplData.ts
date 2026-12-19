@@ -28,7 +28,7 @@ export const VPL_TEAMS: VplTeam[] = [
   { id: "t14", name: "VANIYAMBADI RISING ROYAL VIKINGS", shortCode: "VRV", zone: "Vaniyambadi", ownerName: "Franchise Desk", primaryColor: "#4338CA", accentColor: "#F59E0B", totalBudget: TEAM_TOTAL_BUDGET },
   { id: "t15", name: "VANIYAMBADI SHADOW SPARKS", shortCode: "VSS", zone: "Vaniyambadi", ownerName: "Franchise Desk", primaryColor: "#1E293B", accentColor: "#F43F5E", totalBudget: TEAM_TOTAL_BUDGET },
   { id: "t16", name: "VANIYAMBADI SMASHERS", shortCode: "VSM", zone: "Vaniyambadi", ownerName: "Franchise Desk", primaryColor: "#C2410C", accentColor: "#FEF08A", totalBudget: TEAM_TOTAL_BUDGET },
-  { id: "t17", name: "VANIYAMBADI SPARTANS", shortCode: "VSP", zone: "Vaniyambadi", ownerName: "Franchise Desk", primaryColor: "#9D174D", accentColor: "#FDE047", totalBudget: TEAM_TOTAL_BUDGET },
+  { id: "t17", name: "VANIYAMBADI SUPER STRIKERS", shortCode: "VST", zone: "Vaniyambadi", ownerName: "Franchise Desk", primaryColor: "#9D174D", accentColor: "#FDE047", totalBudget: TEAM_TOTAL_BUDGET },
   { id: "t18", name: "VANIYAMBADI SUPERKINGS", shortCode: "VSK", zone: "Vaniyambadi", ownerName: "Franchise Desk", primaryColor: "#A16207", accentColor: "#FEF08A", totalBudget: TEAM_TOTAL_BUDGET },
   { id: "t19", name: "VANIYAMBADI TITANS", shortCode: "VTT", zone: "Vaniyambadi", ownerName: "Franchise Desk", primaryColor: "#0284C7", accentColor: "#F8FAFC", totalBudget: TEAM_TOTAL_BUDGET },
   { id: "t20", name: "VANIYAMBADI UNITED STRIKERS", shortCode: "VUS", zone: "Vaniyambadi", ownerName: "Franchise Desk", primaryColor: "#047857", accentColor: "#FBBF24", totalBudget: TEAM_TOTAL_BUDGET },

@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Pencil, RotateCcw, Search, Undo2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Pencil, RotateCcw, Search, Undo2, X } from 'lucide-react';
 import type { AuctionState, ClientWsMessage, PlayerRole, VplPlayer } from '../shared/types.ts';
-import { buildTeamMap, getPlayersMap } from '../shared/stateHelpers.ts';
+import { buildTeamMap, getPlayersMap, getTeamsList } from '../shared/stateHelpers.ts';
 import { PLAYER_BASE_POINTS } from '../shared/vplData.ts';
 import { getPlayerPortrait } from '../lib/auctionMath.ts';
 import type { DeskMode } from './DeskModal.tsx';
@@ -27,7 +27,11 @@ export function AuctionPoolView({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [roleFilter, setRoleFilter] = useState<'All' | PlayerRole>('All');
   const [expandedBidsPlayerId, setExpandedBidsPlayerId] = useState<string | null>(null);
+  const [editingBidPlayerId, setEditingBidPlayerId] = useState<string | null>(null);
+  const [editingBidPrice, setEditingBidPrice] = useState<string>('');
+  const [editingBidTeamId, setEditingBidTeamId] = useState<string>('');
 
+  const teams = useMemo(() => getTeamsList(state), [state]);
   const teamMap = useMemo(() => buildTeamMap(state), [state]);
   const playersMap = useMemo(() => getPlayersMap(state), [state]);
 
@@ -267,7 +271,9 @@ export function AuctionPoolView({
                               {state.currentBid > 0 ? ` (${state.currentBid} PTS)` : ''}
                             </span>
                           ) : (
-                            <span className="text-slate-400">Base {player.basePoints} PTS</span>
+                            <span className="text-slate-400">
+                              Base {Math.max(PLAYER_BASE_POINTS, player.basePoints)} PTS
+                            </span>
                           )}
                         </td>
                         {deskMode.kind === 'auctioneer' && (
@@ -298,22 +304,41 @@ export function AuctionPoolView({
                               {(sale || isUnsold) && (
                                 <>
                                   {sale && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        onSend({
-                                          type: 'lot:undoCompleted',
-                                          playerId: player.id,
-                                          mode: 'previousBid',
-                                        });
-                                        onJumpToFloor();
-                                      }}
-                                      title="Undo final winning bid and restore previous bid on Auction Floor"
-                                      className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/20 whitespace-nowrap"
-                                    >
-                                      <Undo2 className="h-3 w-3" />
-                                      Undo Bid
-                                    </button>
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (editingBidPlayerId === player.id) {
+                                            setEditingBidPlayerId(null);
+                                          } else {
+                                            setEditingBidPlayerId(player.id);
+                                            setEditingBidPrice(String(sale.price));
+                                            setEditingBidTeamId(sale.teamId);
+                                          }
+                                        }}
+                                        title="Edit completed bid value or winning team"
+                                        className="inline-flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 whitespace-nowrap"
+                                      >
+                                        <Pencil className="h-3 w-3" />
+                                        Edit Bid
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          onSend({
+                                            type: 'lot:undoCompleted',
+                                            playerId: player.id,
+                                            mode: 'previousBid',
+                                          });
+                                          onJumpToFloor();
+                                        }}
+                                        title="Undo final winning bid and restore previous bid on Auction Floor"
+                                        className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/20 whitespace-nowrap"
+                                      >
+                                        <Undo2 className="h-3 w-3" />
+                                        Undo Bid
+                                      </button>
+                                    </>
                                   )}
                                   <button
                                     type="button"
@@ -364,6 +389,70 @@ export function AuctionPoolView({
                           </td>
                         )}
                       </tr>
+
+                      {deskMode.kind === 'auctioneer' && sale && editingBidPlayerId === player.id && (
+                        <tr className="bg-emerald-950/20">
+                          <td colSpan={colSpan} className="px-6 py-3">
+                            <form
+                              noValidate
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                const parsed = Math.floor(Number(editingBidPrice));
+                                if (!Number.isFinite(parsed) || parsed < 1) return;
+                                onSend({
+                                  type: 'lot:updateCompletedBid',
+                                  playerId: player.id,
+                                  price: parsed,
+                                  teamId: editingBidTeamId || undefined,
+                                });
+                                setEditingBidPlayerId(null);
+                              }}
+                              className="flex flex-wrap items-center gap-2.5"
+                            >
+                              <span className="text-xs font-semibold text-emerald-300">
+                                Edit Completed Bid for {player.name}:
+                              </span>
+                              <select
+                                value={editingBidTeamId}
+                                onChange={(e) => setEditingBidTeamId(e.target.value)}
+                                aria-label={`Winning franchise for ${player.name}`}
+                                className="rounded-md border border-slate-700 bg-[#0B1120] px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                              >
+                                {teams.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.shortCode} · {t.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="number"
+                                step="any"
+                                min="1"
+                                value={editingBidPrice}
+                                onChange={(e) => setEditingBidPrice(e.target.value)}
+                                placeholder="Bid PTS"
+                                aria-label={`Updated bid value for ${player.name}`}
+                                className="w-28 rounded-md border border-slate-700 bg-[#0B1120] px-2.5 py-1.5 font-mono text-xs text-slate-100 tabular-nums focus:border-emerald-500 focus:outline-none"
+                              />
+                              <button
+                                type="submit"
+                                className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                Save Bid
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingBidPlayerId(null)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                                Cancel
+                              </button>
+                            </form>
+                          </td>
+                        </tr>
+                      )}
 
                       {isExpanded && bidHistory.length > 0 && (
                         <tr className="bg-[#0B1120]/80">

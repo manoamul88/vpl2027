@@ -1,4 +1,4 @@
-import { asc, eq, inArray, or } from 'drizzle-orm';
+import { asc, eq, inArray, lt, or } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   adminConfig,
@@ -26,6 +26,7 @@ import type {
   VplTeam,
 } from '../shared/types.ts';
 import { sanitizeStats } from '../shared/stateHelpers.ts';
+import { PLAYER_BASE_POINTS } from '../shared/vplData.ts';
 
 function wrapDbError(context: string, error: unknown): Error {
   console.error(`${context}:`, error);
@@ -300,20 +301,46 @@ export async function loadOrSeedAuctionState(
       db.select().from(auctionMeta).where(eq(auctionMeta.id, 1)).limit(1),
     ]);
 
-    const loadedTeams: VplTeam[] = teamRows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      shortCode: row.shortCode,
-      zone: row.zone,
-      ownerName: row.ownerName,
-      primaryColor: row.primaryColor,
-      accentColor: row.accentColor,
-      totalBudget: row.totalBudget,
-      logoUrl: row.logoUrl ?? undefined,
-    }));
+    const loadedTeams: VplTeam[] = [];
+    const teamsToRenameIds: string[] = [];
+    for (const row of teamRows) {
+      const isLegacySpartans =
+        row.name.trim().toUpperCase() === 'VANIYAMBADI SPARTANS' ||
+        (row.id === 't17' && row.name.trim().toUpperCase() !== 'VANIYAMBADI SUPER STRIKERS');
+      if (isLegacySpartans) {
+        teamsToRenameIds.push(row.id);
+      }
+      loadedTeams.push({
+        id: row.id,
+        name: isLegacySpartans ? 'VANIYAMBADI SUPER STRIKERS' : row.name,
+        shortCode: isLegacySpartans ? 'VST' : row.shortCode,
+        zone: row.zone,
+        ownerName: row.ownerName,
+        primaryColor: row.primaryColor,
+        accentColor: row.accentColor,
+        totalBudget: row.totalBudget,
+        logoUrl: row.logoUrl ?? undefined,
+      });
+    }
+
+    if (teamsToRenameIds.length > 0) {
+      await db
+        .update(teams)
+        .set({
+          name: 'VANIYAMBADI SUPER STRIKERS',
+          shortCode: 'VST',
+          updatedAt: new Date(),
+        })
+        .where(inArray(teams.id, teamsToRenameIds));
+    }
 
     const loadedPlayers: Record<string, VplPlayer> = {};
+    let hasLegacyBasePoints = false;
     for (const row of playerRows) {
+      const normalizedBase = Math.max(PLAYER_BASE_POINTS, row.basePoints ?? PLAYER_BASE_POINTS);
+      if (row.basePoints < PLAYER_BASE_POINTS) {
+        hasLegacyBasePoints = true;
+      }
       loadedPlayers[row.id] = {
         id: row.id,
         serialNumber: row.serialNumber ?? undefined,
@@ -324,11 +351,18 @@ export async function loadOrSeedAuctionState(
         bowlingStyle: row.bowlingStyle,
         age: row.age,
         tier: row.tier as PlayerTier,
-        basePoints: row.basePoints,
+        basePoints: normalizedBase,
         defaultInAuctionPool: row.defaultInAuctionPool,
         photoUrl: row.photoUrl ?? undefined,
         stats: sanitizeStats(row.statsJson),
       };
+    }
+
+    if (hasLegacyBasePoints) {
+      await db
+        .update(players)
+        .set({ basePoints: PLAYER_BASE_POINTS, updatedAt: new Date() })
+        .where(lt(players.basePoints, PLAYER_BASE_POINTS));
     }
 
     const loadedSold: Record<string, SoldRecord> = {};
