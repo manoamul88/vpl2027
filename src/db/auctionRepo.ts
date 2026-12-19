@@ -102,7 +102,7 @@ export interface ViewerAccountRow {
 export async function findViewerByIdentifier(identifier: string): Promise<ViewerAccountRow | null> {
   const trimmed = identifier.trim();
   const normalizedUser = trimmed.toLowerCase();
-  const digits = trimmed.replace(/\D/g, '');
+  const digits = trimmed.includes('@') ? '' : trimmed.replace(/\D/g, '');
   try {
     const rows = await db
       .select({

@@ -24,6 +24,7 @@ import type {
 } from './src/shared/types.ts';
 import {
   AUCTION_POOL_TARGET,
+  BID_INCREMENT_POINTS,
   PLAYER_BASE_POINTS,
   TEAM_TOTAL_BUDGET,
   getDefaultAuctionPoolIds,
@@ -814,10 +815,10 @@ async function startServer() {
               sendError(ws, `Opening bid must be at least the base point of ${minBase} PTS.`);
               return;
             }
-          } else if (numericAmount < currentState.currentBid + 5) {
+          } else if (numericAmount < currentState.currentBid + BID_INCREMENT_POINTS) {
             sendError(
               ws,
-              `Minimum increment is 5 PTS. Next valid bid is ${currentState.currentBid + 5} PTS.`
+              `Minimum increment is ${BID_INCREMENT_POINTS} PTS. Next valid bid is ${currentState.currentBid + BID_INCREMENT_POINTS} PTS.`
             );
             return;
           }
@@ -1419,8 +1420,8 @@ async function startServer() {
 
     const rawUser = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
     const rawPass = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (rawUser.length < 3 || rawUser.length > 60 || /\s/.test(rawUser)) {
-      res.status(400).json({ error: 'Username must be 3 to 60 characters with no spaces.' });
+    if (!rawUser || rawUser.length > 160) {
+      res.status(400).json({ error: 'Please enter a valid username or email (up to 160 characters).' });
       return;
     }
     if (rawPass.length < 6 || rawPass.length > 128) {
@@ -1496,9 +1497,9 @@ async function startServer() {
     const digitsMobile = rawMobile.replace(/\D/g, '');
     const rawPass = typeof req.body?.password === 'string' ? req.body.password : '';
 
-    if (!/^[a-zA-Z0-9._-]{3,40}$/.test(rawUser)) {
+    if (!rawUser || rawUser.length > 160) {
       res.status(400).json({
-        error: 'Username must be 3–40 characters (letters, numbers, dots, hyphens, or underscores).',
+        error: 'Please enter a username or email address (up to 160 characters).',
       });
       return;
     }

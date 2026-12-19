@@ -1,5 +1,5 @@
 import type { AuctionState, PlayerRole, TeamAuctionSnapshot, VplPlayer } from '../shared/types.ts';
-import { PLAYER_BASE_POINTS, TEAM_TOTAL_BUDGET } from '../shared/vplData.ts';
+import { BID_INCREMENT_POINTS, PLAYER_BASE_POINTS, TEAM_TOTAL_BUDGET } from '../shared/vplData.ts';
 import { buildTeamMap, getPlayersMap } from '../shared/stateHelpers.ts';
 
 export const MIN_SQUAD_QUOTA = 5;
@@ -55,7 +55,7 @@ export function getReservedPoints(snapshot: TeamAuctionSnapshot | undefined): nu
 }
 
 export function getNextMinimumBid(currentBid: number): number {
-  return currentBid === 0 ? PLAYER_BASE_POINTS : currentBid + 5;
+  return currentBid === 0 ? PLAYER_BASE_POINTS : currentBid + BID_INCREMENT_POINTS;
 }
 
 export interface BidValidationResult {
@@ -115,10 +115,10 @@ export function validateBidClient(
         reason: `Minimum base point is ${minBase} PTS.`,
       };
     }
-  } else if (numericAmount < state.currentBid + 5) {
+  } else if (numericAmount < state.currentBid + BID_INCREMENT_POINTS) {
     return {
       valid: false,
-      reason: `Bid must be at least ${state.currentBid + 5} PTS (+5 increment).`,
+      reason: `Bid must be at least ${state.currentBid + BID_INCREMENT_POINTS} PTS (+${BID_INCREMENT_POINTS} increment).`,
     };
   }
 

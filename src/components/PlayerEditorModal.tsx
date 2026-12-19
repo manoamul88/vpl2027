@@ -7,7 +7,7 @@ import type {
   VplPlayer,
   VplTeam,
 } from '../shared/types.ts';
-import { PLAYER_BASE_POINTS } from '../shared/vplData.ts';
+import { BID_INCREMENT_POINTS, PLAYER_BASE_POINTS } from '../shared/vplData.ts';
 import { getPlayerPortrait } from '../lib/auctionMath.ts';
 import { authFetch } from '../lib/authSession.ts';
 import { resizeAndUploadPhoto } from '../lib/photoUpload.ts';
@@ -435,7 +435,7 @@ export function PlayerEditorModal({
                   <input
                     type="number"
                     min={PLAYER_BASE_POINTS}
-                    step={5}
+                    step={BID_INCREMENT_POINTS}
                     value={basePoints}
                     onChange={(e) => setBasePoints(Number(e.target.value))}
                     className="w-full rounded-lg border border-slate-700 bg-[#0B1120] px-3 py-2 font-mono text-sm text-white focus:border-amber-500 focus:outline-none"

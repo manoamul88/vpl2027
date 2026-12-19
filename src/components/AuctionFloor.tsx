@@ -15,7 +15,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { AuctionState, ClientWsMessage, VplPlayer } from '../shared/types.ts';
-import { PLAYER_BASE_POINTS, TEAM_TOTAL_BUDGET } from '../shared/vplData.ts';
+import {
+  BID_INCREMENT_POINTS,
+  PLAYER_BASE_POINTS,
+  TEAM_TOTAL_BUDGET,
+} from '../shared/vplData.ts';
 import { buildTeamMap, getPlayersMap, getTeamsList } from '../shared/stateHelpers.ts';
 import {
   INITIAL_LOT_CLOCK_SECONDS,
@@ -58,7 +62,7 @@ export function AuctionFloor({
   onEditPlayer,
 }: AuctionFloorProps) {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [selectedStep, setSelectedStep] = useState<number>(5);
+  const [selectedStep, setSelectedStep] = useState<number>(BID_INCREMENT_POINTS);
   const [activePaddleTeamId, setActivePaddleTeamId] = useState<string>('t01');
   const [customBidInput, setCustomBidInput] = useState<string>('');
   const [imgFailed, setImgFailed] = useState<boolean>(false);
@@ -116,7 +120,8 @@ export function AuctionFloor({
   }, [state.lotStatus, state.lotEndsAt, state.remainingSecondsOnPause, totalClockSeconds, nowMs, clockOffsetMs]);
 
   const minBasePoints = currentPlayer?.basePoints ?? PLAYER_BASE_POINTS;
-  const nextMinBid = state.currentBid === 0 ? minBasePoints : state.currentBid + 5;
+  const nextMinBid =
+    state.currentBid === 0 ? minBasePoints : state.currentBid + BID_INCREMENT_POINTS;
   const customBidNumber = Number(customBidInput);
   const customValidation = useMemo(() => {
     if (!customBidInput.trim()) return null;
@@ -167,14 +172,14 @@ export function AuctionFloor({
     state.currentBid === 0
       ? [
           { label: `Open · ${minBasePoints} PTS`, amount: minBasePoints },
-          { label: `Jump · ${Math.max(30, minBasePoints + 10)} PTS`, amount: Math.max(30, minBasePoints + 10) },
-          { label: `Jump · ${Math.max(50, minBasePoints + 30)} PTS`, amount: Math.max(50, minBasePoints + 30) },
-          { label: `Jump · ${Math.max(100, minBasePoints + 80)} PTS`, amount: Math.max(100, minBasePoints + 80) },
+          { label: `Jump · ${minBasePoints + 10} PTS`, amount: minBasePoints + 10 },
+          { label: `Jump · ${minBasePoints + 20} PTS`, amount: minBasePoints + 20 },
+          { label: `Jump · ${minBasePoints + 50} PTS`, amount: minBasePoints + 50 },
         ]
       : [
-          { label: `+5 (${state.currentBid + 5})`, amount: state.currentBid + 5 },
           { label: `+10 (${state.currentBid + 10})`, amount: state.currentBid + 10 },
           { label: `+20 (${state.currentBid + 20})`, amount: state.currentBid + 20 },
+          { label: `+30 (${state.currentBid + 30})`, amount: state.currentBid + 30 },
           { label: `+50 (${state.currentBid + 50})`, amount: state.currentBid + 50 },
         ];
 
@@ -619,7 +624,7 @@ export function AuctionFloor({
                         <input
                           type="number"
                           min={nextMinBid}
-                          step={5}
+                          step={BID_INCREMENT_POINTS}
                           placeholder={`Custom (min ${nextMinBid})`}
                           value={customBidInput}
                           onChange={(e) => setCustomBidInput(e.target.value)}
@@ -811,7 +816,7 @@ export function AuctionFloor({
                     </button>
                   )}
                   <div className="flex items-center gap-1 rounded-lg bg-[#0B1120] p-1">
-                    {[5, 10, 20, 50].map((step) => (
+                    {[10, 20, 30, 50].map((step) => (
                       <button
                         key={step}
                         type="button"
@@ -893,7 +898,7 @@ export function AuctionFloor({
                         type="button"
                         title={
                           validation.valid
-                            ? `Bid ${targetBid} PTS for ${team.name}`
+                            ? `Click to bid ${targetBid} PTS for ${team.name}`
                             : validation.reason
                         }
                         onClick={() => {
@@ -925,6 +930,23 @@ export function AuctionFloor({
                           <span className="text-[11px] text-slate-400">
                             {snap?.playerIds.length ?? 0}/{MIN_SQUAD_QUOTA}
                           </span>
+                        </div>
+                        <div
+                          className={`mt-1.5 rounded px-1.5 py-0.5 text-center font-mono text-[10px] font-semibold tabular-nums ${
+                            isLeading
+                              ? 'bg-amber-500 text-slate-950'
+                              : validation.valid
+                                ? 'bg-slate-800 text-emerald-300'
+                                : 'bg-slate-900/80 text-slate-500'
+                          }`}
+                        >
+                          {isLeading
+                            ? `Leading · ${state.currentBid} PTS`
+                            : validation.valid
+                              ? state.currentBid === 0
+                                ? `Open ${targetBid} PTS`
+                                : `+${selectedStep} → ${targetBid} PTS`
+                              : 'Unavailable'}
                         </div>
                       </button>
                     </div>

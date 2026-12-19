@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FolderSync, Pencil, Plus, Search, Trash2, UserPlus } from 'lucide-react';
 import type { AuctionState, PlayerRole, VplPlayer, VplTeam } from '../shared/types.ts';
-import { AUCTION_POOL_TARGET, PLAYER_BASE_POINTS, TEAM_TOTAL_BUDGET } from '../shared/vplData.ts';
+import {
+  AUCTION_POOL_TARGET,
+  BID_INCREMENT_POINTS,
+  PLAYER_BASE_POINTS,
+  TEAM_TOTAL_BUDGET,
+} from '../shared/vplData.ts';
 import {
   buildTeamMap,
   getPlayersList,
@@ -309,7 +314,9 @@ export function SquadsDashboard({
           ) : (
             <>
               <div className="mt-1 font-display text-xl font-bold text-slate-500">No sales yet</div>
-              <div className="mt-1 text-xs text-slate-500">Base point starts at 20 PTS</div>
+              <div className="mt-1 text-xs text-slate-500">
+                Base point starts at {PLAYER_BASE_POINTS} PTS
+              </div>
             </>
           )}
         </div>
@@ -607,7 +614,7 @@ export function SquadsDashboard({
                   <input
                     type="number"
                     min={PLAYER_BASE_POINTS}
-                    step={5}
+                    step={BID_INCREMENT_POINTS}
                     value={assignPrice}
                     onChange={(e) => setAssignPrice(Number(e.target.value))}
                     className="rounded-md border border-slate-700 bg-[#111827] px-2.5 py-1.5 font-mono text-xs text-white"

@@ -58,7 +58,7 @@ export const players = pgTable('players', {
   bowlingStyle: text('bowling_style').notNull(),
   age: integer('age').notNull().default(24),
   tier: text('tier').notNull().default('Tier B'),
-  basePoints: integer('base_points').notNull().default(20),
+  basePoints: integer('base_points').notNull().default(30),
   defaultInAuctionPool: boolean('default_in_auction_pool').notNull().default(false),
   photoUrl: text('photo_url'),
   statsJson: jsonb('stats_json').$type<PlayerStats>().notNull(),

@@ -8,7 +8,8 @@ import type {
 } from './types.ts';
 
 export const TEAM_TOTAL_BUDGET = 1000;
-export const PLAYER_BASE_POINTS = 20;
+export const PLAYER_BASE_POINTS = 30;
+export const BID_INCREMENT_POINTS = 10;
 
 export const VPL_TEAMS: VplTeam[] = [
   { id: "t01", name: "GENERAL", shortCode: "GEN", zone: "Vaniyambadi", ownerName: "Franchise Desk", primaryColor: "#334155", accentColor: "#F59E0B", totalBudget: TEAM_TOTAL_BUDGET },

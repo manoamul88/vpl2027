@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, Pencil, RotateCcw, Search, Undo2 } from 'lucide-react';
 import type { AuctionState, ClientWsMessage, PlayerRole, VplPlayer } from '../shared/types.ts';
 import { buildTeamMap, getPlayersMap } from '../shared/stateHelpers.ts';
+import { PLAYER_BASE_POINTS } from '../shared/vplData.ts';
 import { getPlayerPortrait } from '../lib/auctionMath.ts';
 import type { DeskMode } from './DeskModal.tsx';
 
@@ -98,8 +99,8 @@ export function AuctionPoolView({
               Official {state.auctionPoolIds.length}-Player Auction Shortlist
             </h1>
             <p className="mt-1 text-sm text-slate-400">
-              Curated from all 20 feeder teams · Base Point 20 PTS · {soldCount} Sold ·{' '}
-              {pendingCount} Pending · {unsoldCount} Unsold
+              Curated from all 20 feeder teams · Base Point {PLAYER_BASE_POINTS} PTS · {soldCount}{' '}
+              Sold · {pendingCount} Pending · {unsoldCount} Unsold
             </p>
           </div>
 

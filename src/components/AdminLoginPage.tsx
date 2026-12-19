@@ -107,8 +107,8 @@ export function AdminLoginPage({ mode, onAuthenticated }: AdminLoginPageProps) {
     // Create General User Account
     const uname = viewerRegUsername.trim();
     const mobile = viewerMobile.trim();
-    if (!/^[a-zA-Z0-9._-]{3,40}$/.test(uname)) {
-      setError('Username must be 3–40 characters (letters, numbers, dots, hyphens, underscores).');
+    if (!uname) {
+      setError('Please enter a username or email address.');
       return;
     }
     const digits = mobile.replace(/\D/g, '');
@@ -306,8 +306,8 @@ export function AdminLoginPage({ mode, onAuthenticated }: AdminLoginPageProps) {
                   </h3>
                   <p className="mt-1 text-xs text-slate-400">
                     {viewerTab === 'signin'
-                      ? 'Sign in with your username or mobile number to view live bidding and the auction table.'
-                      : 'Register with a username, mobile number, and password for live auction access.'}
+                      ? 'Sign in with your username, email address, or mobile number to view live bidding.'
+                      : 'Register with your username or email, mobile number, and password for live auction access.'}
                   </p>
                 </div>
               </div>
@@ -355,7 +355,7 @@ export function AdminLoginPage({ mode, onAuthenticated }: AdminLoginPageProps) {
                       htmlFor="viewer-identifier"
                       className="block text-xs font-medium text-slate-300"
                     >
-                      Username or Mobile Number
+                      Username, Email, or Mobile Number
                     </label>
                     <input
                       id="viewer-identifier"
@@ -364,7 +364,7 @@ export function AdminLoginPage({ mode, onAuthenticated }: AdminLoginPageProps) {
                       required
                       value={viewerIdentifier}
                       onChange={(e) => setViewerIdentifier(e.target.value)}
-                      placeholder="Enter username or mobile number"
+                      placeholder="Enter username, email, or mobile number"
                       className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B1120] px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
                     />
                   </div>
@@ -375,7 +375,7 @@ export function AdminLoginPage({ mode, onAuthenticated }: AdminLoginPageProps) {
                         htmlFor="viewer-reg-username"
                         className="block text-xs font-medium text-slate-300"
                       >
-                        Username
+                        Username or Email Address
                       </label>
                       <input
                         id="viewer-reg-username"
@@ -384,7 +384,7 @@ export function AdminLoginPage({ mode, onAuthenticated }: AdminLoginPageProps) {
                         required
                         value={viewerRegUsername}
                         onChange={(e) => setViewerRegUsername(e.target.value)}
-                        placeholder="Choose a username (e.g. arjun_vpl)"
+                        placeholder="Enter any username or email (e.g. name@example.com)"
                         className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B1120] px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
                       />
                     </div>
@@ -519,7 +519,7 @@ export function AdminLoginPage({ mode, onAuthenticated }: AdminLoginPageProps) {
                     htmlFor="admin-username"
                     className="block text-xs font-medium text-slate-300"
                   >
-                    Administrator Username
+                    Administrator Username or Email
                   </label>
                   <input
                     id="admin-username"
@@ -529,7 +529,7 @@ export function AdminLoginPage({ mode, onAuthenticated }: AdminLoginPageProps) {
                     required
                     value={adminUsername}
                     onChange={(e) => setAdminUsername(e.target.value)}
-                    placeholder="Enter admin username"
+                    placeholder="Enter admin username or email"
                     className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B1120] px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
                   />
                 </div>
